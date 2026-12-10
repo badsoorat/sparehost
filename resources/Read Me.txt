@@ -1,0 +1,47 @@
+Sparehost __VERSION__: virtual Macs in a window, one tab each.
+
+Install
+1. Drag Sparehost onto Applications.
+2. Open Sparehost from Applications.
+   If macOS says it can't check Sparehost: open System Settings, then Privacy & Security, scroll down and click
+   Open Anyway. You do this once per Mac. (Sparehost is signed on the Mac that built it, not by Apple.)
+3. Sparehost opens with two tabs, Virtual Mac 1 and Virtual Mac 2: one for each virtual Mac this Mac can run.
+   In a tab, pick the macOS you want (Apple's newest is at the top) and click Create. Sparehost downloads it from
+   Apple (several GB) and installs it in that tab. Then finish macOS's own setup inside it and sign in.
+
+Needs: a Mac with Apple silicon (M1 or later), macOS 14 or later, room for the download, and a virtual disk
+that can grow to 64 GB.
+
+Two virtual Macs
+- Each empty tab sets one up: pick any macOS from 12 Monterey to the newest your Mac runs. Sparehost downloads it
+  from Apple and sizes its memory, cores and disk for that macOS. Both tabs can set up at the same time. Apple lets
+  a Mac run two virtual Macs at a time, so Sparehost keeps two at most. Closed an empty tab? File > New Virtual
+  Mac... (or + next to the tabs) opens it again.
+- Each virtual Mac has its own tab, named after it. Drag a tab down out of the title bar to see both side by side;
+  Window > Merge All Windows puts them back together.
+- Closing a tab shuts that virtual Mac down. Quit Sparehost shuts them all down; they start again next time.
+- Machine menu: start, shut down, rename or delete the front virtual Mac. Delete moves its disk to the Trash,
+  and its tab becomes an empty one, ready to set up another.
+
+Settings (Sparehost > Settings...): one tab for Sparehost and one per virtual Mac.
+
+macOS installers: the macOS download is only needed to install, so Sparehost deletes it afterwards. To keep it,
+tick "Keep the installer after setup" when you set up a virtual Mac; the next one with the same macOS then skips
+the download. Sparehost > Settings > General > Installers lists every kept (or partly downloaded) installer with its
+size, and deletes the ones you no longer want. A download you stop is deleted straight away, so a half
+download never sits in the background.
+
+Sync clipboard (the clipboard button in the toolbar, or Machine > Sync Clipboard): when it is on, anything you
+copy on this Mac or a virtual Mac can be pasted on the other: text, links, formatted text, images and passwords.
+Copied files stay on their own Mac. Set up once in each virtual Mac: open Finder, choose Go > Go to Folder, type
+/Volumes/My Shared Files/tools and open Sparehost Companion. It then runs in the background there and opens at
+every login.
+
+Updates: Sparehost checks for a new version once a day, downloads it quietly and installs it when you quit.
+Sparehost > Settings > General > Updates turns either off; Sparehost > Check for Updates... checks now.
+
+For Terminal, scripts and AI agents: Sparehost adds the sparehost command
+(in ~/.local/bin) by itself. Settings > General can remove it.
+
+Made from terminal-mac 0.2.0 by Govijr (MIT licence); updates by Sparkle (MIT licence). Both licences are inside
+the app (Contents/Resources/Licenses). Source: github.com/badsoorat/sparehost

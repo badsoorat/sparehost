@@ -1,0 +1,283 @@
+import AppKit
+import Virtualization
+import TerminalMacCore
+import Darwin
+import ClipboardSync
+
+@MainActor
+enum VirtualMachines {
+    static func configuration(_ machine: Machine, at directory: URL, tools: URL?) throws -> VZVirtualMachineConfiguration {
+        let config = VZVirtualMachineConfiguration()
+        config.bootLoader = VZMacOSBootLoader()
+        config.cpuCount = machine.cpu
+        config.memorySize = UInt64(machine.memoryGiB) * 1024 * 1024 * 1024
+        let platform = VZMacPlatformConfiguration()
+        guard let hardware = VZMacHardwareModel(dataRepresentation: try Data(contentsOf: directory.appendingPathComponent("hardware.bin"))), hardware.isSupported,
+              let identity = VZMacMachineIdentifier(dataRepresentation: try Data(contentsOf: directory.appendingPathComponent("identity.bin"))) else {
+            throw Failure("This VM hardware model is not supported on this Mac")
+        }
+        platform.hardwareModel = hardware
+        platform.machineIdentifier = identity
+        platform.auxiliaryStorage = VZMacAuxiliaryStorage(contentsOf: directory.appendingPathComponent("auxiliary.bin"))
+        config.platform = platform
+        let attachment = try VZDiskImageStorageDeviceAttachment(url: directory.appendingPathComponent("disk.img"), readOnly: false)
+        config.storageDevices = [VZVirtioBlockDeviceConfiguration(attachment: attachment)]
+        let graphics = VZMacGraphicsDeviceConfiguration()
+        // At 220 ppi macOS picks a 2x Retina mode, so the desktop keeps its point size with sharp text.
+        let scale = machine.displayScale
+        graphics.displays = [VZMacGraphicsDisplayConfiguration(widthInPixels: machine.width * scale, heightInPixels: machine.height * scale, pixelsPerInch: scale == 2 ? 220 : 80)]
+        config.graphicsDevices = [graphics]
+        config.keyboards = [VZUSBKeyboardConfiguration()]
+        config.pointingDevices = [VZUSBScreenCoordinatePointingDeviceConfiguration()]
+        config.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
+        if machine.network {
+            let network = VZVirtioNetworkDeviceConfiguration()
+            network.attachment = VZNATNetworkDeviceAttachment()
+            config.networkDevices = [network]
+        }
+        var shares: [String: VZSharedDirectory] = ["control": VZSharedDirectory(url: directory.appendingPathComponent("exchange"), readOnly: false)]
+        if let tools { shares["tools"] = VZSharedDirectory(url: tools, readOnly: true) }
+        let filesystem = VZVirtioFileSystemDeviceConfiguration(tag: VZVirtioFileSystemDeviceConfiguration.macOSGuestAutomountTag)
+        filesystem.share = VZMultipleDirectoryShare(directories: shares)
+        config.directorySharingDevices = [filesystem]
+        try config.validate()
+        return config
+    }
+
+    static func create(_ args: Arguments, store: Store, retryIncomplete: Bool = false) async throws {
+        guard VZVirtualMachine.isSupported else { throw Failure("Virtualization is unavailable. Use an Apple silicon Mac and the signed build.") }
+        let name = try args.machineName()
+        guard let ipsw = args.options["ipsw"] else { throw Failure("Provide --ipsw /path/to/restore.ipsw. Use sparehost image to find an Apple restore image.") }
+        let imageURL = URL(fileURLWithPath: (ipsw as NSString).expandingTildeInPath)
+        guard FileManager.default.fileExists(atPath: imageURL.path) else { throw Failure("Restore image does not exist: \(imageURL.path)") }
+        let directory = try store.directory(name)
+        let image = try await VZMacOSRestoreImage.image(from: imageURL)
+        guard let requirements = image.mostFeaturefulSupportedConfiguration else { throw Failure("This restore image is not supported by this Mac") }
+        if FileManager.default.fileExists(atPath: directory.path) {
+            guard retryIncomplete, let partial = try? store.load(name), !partial.installed,
+                  try Data(contentsOf: directory.appendingPathComponent("hardware.bin")) == requirements.hardwareModel.dataRepresentation else {
+                throw Failure("VM directory already exists and cannot be automatically retried: \(directory.path). It will not be overwritten.")
+            }
+            stderr("Retrying the incomplete macOS installation for '\(name)' with its existing hardware and disk.")
+            try await install(partial, at: directory, imageURL: imageURL, store: store)
+            return
+        }
+        let minMemory = Int((requirements.minimumSupportedMemorySize + 1_073_741_823) / 1_073_741_824)
+        let fit = args.flags.contains("fit")   // Sparehost 2.0's sheet: raise to the image's minimum rather than refuse
+        let cpu = try args.integer("cpus", default: max(requirements.minimumSupportedCPUCount, min(4, ProcessInfo.processInfo.activeProcessorCount / 2)), range: (fit ? 1 : requirements.minimumSupportedCPUCount)...VZVirtualMachineConfiguration.maximumAllowedCPUCount)
+            .clamped(requirements.minimumSupportedCPUCount)
+        let memory = try args.integer("memory", default: max(4, minMemory), range: (fit ? 1 : minMemory)...Int(VZVirtualMachineConfiguration.maximumAllowedMemorySize / 1_073_741_824))
+            .clamped(minMemory)
+        let disk = try args.integer("disk", default: 64, range: 32...2048)
+        let width = try args.integer("width", default: 1280, range: 800...3840)
+        let height = try args.integer("height", default: 800, range: 600...2160)
+        let version = image.operatingSystemVersion
+        let machine = Machine(name: name, cpu: cpu, memoryGiB: memory, diskGiB: disk, width: width, height: height, network: !args.flags.contains("offline"),
+                              scale: args.flags.contains("standard") ? 1 : 2, displayName: args.options["display-name"],
+                              osVersion: "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)", osBuild: image.buildVersion)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        _ = try Mailbox(directory.appendingPathComponent("exchange"), create: true)
+        try requirements.hardwareModel.dataRepresentation.write(to: directory.appendingPathComponent("hardware.bin"))
+        try VZMacMachineIdentifier().dataRepresentation.write(to: directory.appendingPathComponent("identity.bin"))
+        _ = try VZMacAuxiliaryStorage(creatingStorageAt: directory.appendingPathComponent("auxiliary.bin"), hardwareModel: requirements.hardwareModel, options: [])
+        let diskURL = directory.appendingPathComponent("disk.img")
+        guard FileManager.default.createFile(atPath: diskURL.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw Failure("Cannot create disk image") }
+        let file = try FileHandle(forWritingTo: diskURL)
+        try file.truncate(atOffset: UInt64(disk) * 1_073_741_824)
+        try file.close()
+        try store.save(machine)
+        try await install(machine, at: directory, imageURL: imageURL, store: store)
+    }
+    private static func install(_ original: Machine, at directory: URL, imageURL: URL, store: Store) async throws {
+        var machine = original
+        let vm = VZVirtualMachine(configuration: try configuration(machine, at: directory, tools: nil))
+        let installer = VZMacOSInstaller(virtualMachine: vm, restoringFromImageAt: imageURL)
+        stderr("Installing macOS into '\(machine.name)' (\(machine.cpu) CPUs, \(machine.memoryGiB) GiB RAM, \(machine.diskGiB) GiB sparse disk)…")
+        let observation = installer.progress.observe(\.fractionCompleted, options: [.new]) { progress, _ in
+            stderr(String(format: "Installation: %.0f%%", progress.fractionCompleted * 100))
+        }
+        defer { observation.invalidate() }
+        try await installer.install()
+        machine.installed = true
+        try store.save(machine)
+        stderr("macOS is installed in '\(machine.name)'.")
+    }
+}
+
+// One virtual Mac running in this
+// process (tabs let several run at the same time). Before 2.0 it owned its window and ended the process when the guest shut down; now the window belongs to a
+// MachineWindowController (one or two tabs), and a stop is reported to MachineLibrary (`onStop`), which shows Start in
+// the tab, or ends the process when it runs a single virtual Mac for the command line (`sparehost start`).
+@MainActor
+final class MachineRuntime: NSObject, VZVirtualMachineDelegate {
+    let vm: VZVirtualMachine
+    let machine: Machine
+    var name: String { machine.name }
+    let directory: URL
+    let mailbox: Mailbox
+    private var lock: Int32
+    var clipboard: ClipboardSync?   // Sparehost: Sync clipboard, its toggle in the toolbar
+    let exchange: URL
+    let log: (String) -> Void
+    var loop: Task<Void, Never>?
+    var stopping = false
+    var stopDeadline: Date?
+    /// Called once, when the virtual Mac has stopped (nil: it shut down; an error: it stopped by itself).
+    var onStop: ((MachineRuntime, Error?) -> Void)?
+    /// `sparehost show` / `hide` from the command line.
+    var onShow: (() -> Void)?
+    var onHide: (() -> Void)?
+    /// Asked to shut down a minute ago and still on (the app asks the user; the command line only logs it).
+    var onSlowStop: (() -> Void)?
+    private var finished = false
+    private var direct: NoPortDriver?
+
+    init(machine: Machine, directory: URL, tools: URL, log: @escaping (String) -> Void) throws {
+        self.machine = machine
+        self.directory = directory
+        self.log = log
+        exchange = directory.appendingPathComponent("exchange")
+        lock = open(directory.appendingPathComponent("runtime.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard lock >= 0 else { throw Failure("Cannot open VM lock") }
+        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { close(lock); throw Failure("VM is already running") }
+        do {
+            mailbox = try Mailbox(directory.appendingPathComponent("host-control"), create: true)
+            vm = VZVirtualMachine(configuration: try VirtualMachines.configuration(machine, at: directory, tools: tools))
+        } catch { close(lock); throw error }
+        super.init()
+        vm.delegate = self
+    }
+    deinit { if lock >= 0 { close(lock) } }
+
+    /// The virtual Mac's screen. Made once and kept: when a tab moves to another window, this view moves with it,
+    /// still running.
+    lazy var view: VZVirtualMachineView = {
+        let view = VZVirtualMachineView(frame: NSRect(x: 0, y: 0, width: machine.width, height: machine.height))
+        view.virtualMachine = vm
+        view.capturesSystemKeys = true
+        return view
+    }()
+
+    func start() async throws {
+        try await vm.start()
+        log("VM '\(machine.name)' is running (PID \(getpid())).")
+        startClipboard()
+        loop = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled {
+                do { for request in try mailbox.requests() { await handle(request) } }
+                catch { log(error.localizedDescription) }
+                if let stopDeadline, Date() > stopDeadline {
+                    log("Guest shutdown is taking longer than 60 seconds. Use stop --force if needed.")
+                    self.stopDeadline = nil
+                    onSlowStop?()
+                }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+    }
+    /// Sync clipboard: leftovers from a run that ended without cleaning up are deleted first; then the toggle's last
+    /// setting for this virtual Mac (off until it is turned on) is applied.
+    func startClipboard() {
+        guard clipboard == nil else { return }
+        do {
+            let sync = try ClipboardSync(side: .host, folder: exchange.appendingPathComponent(ClipboardSync.folderName), log: { [log] in log($0) })
+            sync.clear()
+            sync.clearOnExit()
+            clipboard = sync
+            if SparehostPrefs.bool(vm: machine.name, "syncClipboard", default: false) { sync.setOn(true) }
+        } catch { log("clipboard: \(error.localizedDescription)") }
+    }
+
+    /// Screenshots and input with Apple's own calls (GuestDrive). Made on first use, while the virtual Mac runs.
+    func driver() throws -> NoPortDriver {
+        if let direct { return direct }
+        guard vm.state == .running else { throw Failure("the virtual Mac isn't running") }
+        let made = try NoPortDriver(vm: vm)
+        direct = made
+        return made
+    }
+
+    /// Asks the guest to shut down, as its Apple menu's Shut Down does.
+    func requestStop() throws {
+        guard !stopping else { return }
+        try vm.requestStop()
+        stopping = true
+        stopDeadline = Date().addingTimeInterval(60)
+        log("Asked the virtual Mac to shut down.")
+    }
+    /// Cuts the power: anything unsaved inside it is lost.
+    func turnOff() async {
+        log("Turning the virtual Mac off.")
+        do { try await vm.stop() } catch { log("Turn off: \(error.localizedDescription)") }
+        finish(nil)
+    }
+
+    func handle(_ request: Request) async {
+        do {
+            var values: [String: String] = [:]
+            switch request.action {
+            case "status": values = ["name": machine.name, "state": stateName, "pid": String(getpid())]
+            case "show": onShow?()
+            case "hide": onHide?()
+            case "drive": values = try await GuestDrive.run(request, on: self)
+            case "pause": try await vm.pause()
+            case "resume": try await vm.resume()
+            case "stop":
+                if request.arguments["force"] == "true" {
+                    try mailbox.respond(Reply(id: request.id, values: ["state": "stopped"]))
+                    await turnOff()
+                    return
+                }
+                guard !stopping else { throw Failure("Shutdown is already in progress") }
+                try requestStop()
+                values["state"] = "shutdown-requested"
+            default: throw Failure("Unknown lifecycle action")
+            }
+            try mailbox.respond(Reply(id: request.id, values: values))
+        } catch { try? mailbox.respond(Reply(id: request.id, error: error.localizedDescription)) }
+    }
+    var stateName: String {
+        if finished { return "stopped" }
+        switch vm.state {
+        case .stopped: return "stopped"
+        case .running: return stopping ? "stopping" : "running"
+        case .paused: return "paused"
+        case .starting: return "starting"
+        case .pausing: return "pausing"
+        case .resuming: return "resuming"
+        case .stopping: return "stopping"
+        case .saving: return "saving"
+        case .restoring: return "restoring"
+        case .error: return "error"
+        @unknown default: return "unknown"
+        }
+    }
+
+    /// Once the virtual Mac has stopped: the mailbox loop and clipboard end, the lock is released (so it can start
+    /// again, here or from the command line), then the library is told.
+    private func finish(_ error: Error?) {
+        guard !finished else { return }
+        finished = true
+        stopping = false
+        stopDeadline = nil
+        loop?.cancel(); loop = nil
+        if let clipboard { clipboard.setOn(false); clipboard.clear() }
+        direct = nil
+        clipboard = nil
+        if lock >= 0 { close(lock); lock = -1 }
+        log(error.map { "The virtual Mac stopped: \($0.localizedDescription)" } ?? "Guest shut down.")
+        onStop?(self, error)
+    }
+    nonisolated func guestDidStop(_ virtualMachine: VZVirtualMachine) {
+        Task { @MainActor in self.finish(nil) }
+    }
+    nonisolated func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) {
+        Task { @MainActor in self.finish(error) }
+    }
+}
+
+private extension Int {
+    func clamped(_ minimum: Int) -> Int { Swift.max(self, minimum) }
+}
+
+func stderr(_ message: String) { FileHandle.standardError.write(Data((message + "\n").utf8)) }

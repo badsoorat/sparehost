@@ -1,0 +1,22 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch Sparkle (pinned, checksum checked)
+        run: echo "SPARKLE_FRAMEWORKS=$(bash scripts/fetch-sparkle.sh)" >> "$GITHUB_ENV"
+      - name: Test
+        run: bash scripts/test.sh
+      - name: Build (ad-hoc signed)
+        run: SIGN_IDENTITY=- ./build.sh
+      - name: Package
+        run: ./package.sh --no-build
+      - name: Plugin manifest
+        run: python3 -c "import json; [json.load(open(f)) for f in ('.claude-plugin/plugin.json', '.claude-plugin/marketplace.json')]"

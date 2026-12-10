@@ -1,0 +1,57 @@
+# Sparehost
+
+Virtual Macs in a window, one tab each, on an Apple silicon Mac.
+
+Sparehost runs real macOS virtual machines with Apple's own Virtualization framework. Each virtual Mac is a separate
+Mac, with its own apps, files and accounts, so you (or an AI agent) can test, browse and click around without
+touching your own desktop.
+
+## What it does
+
+- **Two virtual Macs in tabs.** Pick any macOS from 12 Monterey to the newest your Mac runs; Sparehost downloads it
+  from Apple and sizes memory, cores and disk for it. Apple lets a Mac run two macOS virtual machines at once, so
+  Sparehost keeps two.
+- **A toolbar outside the virtual Mac:** move between its desktops, open Mission Control, sync the clipboard.
+- **Tabs that behave like tabs:** drag one out to see both side by side, merge them back, close one to shut it down.
+- **Sync clipboard** between your Mac and a virtual Mac: text, links, formatted text, images.
+- **For AI agents:** the `sparehost` command and an MCP server take screenshots, click, type and press keys inside
+  the virtual Mac, never on your own desktop (`skills/sparehost/SKILL.md`).
+- **Updates itself:** it checks once a day, downloads quietly and installs when you quit. Settings ▸ General ▸
+  Updates turns either off.
+
+## Install
+
+Needs a Mac with Apple silicon (M1 or later), macOS 14 or later, and room for a macOS download (several GB) and a
+virtual disk that can grow to 64 GB.
+
+1. Download `Sparehost-VERSION.dmg` from [Releases](https://github.com/badsoorat/sparehost/releases/latest).
+2. Drag Sparehost onto Applications and open it.
+3. macOS says it can't check Sparehost the first time, because it isn't notarized by Apple: open System Settings ▸
+   Privacy & Security, scroll down and click **Open Anyway**. Once per Mac; updates don't ask again.
+
+The DMG's SHA-256 is next to it in the release (`.sha256`).
+
+## Build it yourself
+
+Needs Swift: Xcode's Command Line Tools are enough (`xcode-select --install`).
+
+```sh
+./build.sh                  # dist/Sparehost.app; fetches Sparkle, the updater, once and checks its checksum
+./package.sh --no-build     # dist/Sparehost-1.0.0.dmg
+bash scripts/test.sh        # the core tests, without Xcode
+```
+
+Without the "Sparehost Code Signing" certificate the app is signed ad hoc: it runs, but official updates won't
+install over it. `release.sh` is how the maintainer makes a release (it stops before publishing anything).
+
+## Credits
+
+Sparehost is made from [terminal-mac](https://github.com/govijr/terminal-mac) 0.2.0 by Govijr (MIT), and still
+ships terminal-mac's guest helper unchanged. Updates use [Sparkle](https://sparkle-project.org) (MIT). Details in
+[NOTICE.md](NOTICE.md).
+
+Mac and macOS are trademarks of Apple Inc. Sparehost is not made by, or affiliated with, Apple.
+
+## Licence
+
+MIT: see [LICENSE](LICENSE).

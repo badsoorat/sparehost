@@ -1,0 +1,13 @@
+{
+  "name": "sparehost",
+  "version": "1.0.0",
+  "description": "Computer use in a separate virtual Mac: screenshot, click, type and shortcut tools plus a skill for driving it. Needs Sparehost installed (it adds the sparehost command to ~/.local/bin).",
+  "author": { "name": "badsoorat", "url": "https://github.com/badsoorat" },
+  "homepage": "https://github.com/badsoorat/sparehost",
+  "repository": "https://github.com/badsoorat/sparehost",
+  "license": "MIT",
+  "keywords": ["computer-use", "macos", "virtual-machine", "mcp"],
+  "mcpServers": {
+    "sparehost": { "command": "sparehost", "args": ["mcp"] }
+  }
+}

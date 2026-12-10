@@ -1,0 +1,17 @@
+{
+  "name": "sparehost",
+  "owner": {
+    "name": "badsoorat",
+    "url": "https://github.com/badsoorat"
+  },
+  "metadata": {
+    "description": "Computer use in a separate virtual Mac for coding agents. Made from terminal-mac by Govijr."
+  },
+  "plugins": [
+    {
+      "name": "sparehost",
+      "source": "./",
+      "description": "Computer use in a separate virtual Mac, with MCP tools and an agent skill."
+    }
+  ]
+}
