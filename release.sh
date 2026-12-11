@@ -1,7 +1,7 @@
 #!/bin/bash
 # Makes a Sparehost release in two steps, so the notes can be read before anything is public.
 #   ./release.sh 1.0.1             prepare: tests, build, DMG, the update (a ZIP signed with the update key) and
-#                                  appcast.xml (the version list the app reads), all in dist/release-1.0.1/.
+#                                  appcast.xml (the version list the app reads), all in dist.noindex/release-1.0.1/.
 #                                  Nothing leaves this Mac.
 #   ./release.sh 1.0.1 --publish   publish what was prepared: tag v1.0.1, push, and a GitHub release with the files.
 # Needs: release-notes/1.0.1.md (short lines starting "- "), the "Sparehost Code Signing" certificate
@@ -21,7 +21,7 @@ DOWNLOAD_BASE="${DOWNLOAD_BASE:-https://github.com/$GITHUB_REPO/releases/downloa
 VERSION="${1:-}"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Usage: ./release.sh 1.2.3 [--publish]" >&2; exit 1; }
 MODE="${2:-prepare}"
-OUT="$HERE/dist/release-$VERSION"
+OUT="$HERE/dist.noindex/release-$VERSION"
 NOTES="$HERE/release-notes/$VERSION.md"
 [ -f "$NOTES" ] || { echo "Write the release notes first: release-notes/$VERSION.md (lines starting \"- \")." >&2; exit 1; }
 
@@ -47,9 +47,9 @@ security find-identity -p codesigning | grep -qF '"Sparehost Code Signing"' \
   || { echo 'No "Sparehost Code Signing" certificate in the keychain: run scripts/create-signing-identity.sh, or restore your backup.' >&2; exit 1; }
 rm -rf "$OUT"; mkdir -p "$OUT"
 VERSION="$VERSION" SIGN_IDENTITY="Sparehost Code Signing" ./package.sh
-APP="$HERE/dist/Sparehost.app"
+APP="$HERE/dist.noindex/Sparehost.app"
 BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Contents/Info.plist")
-mv "dist/Sparehost-$VERSION.dmg" "dist/Sparehost-$VERSION.dmg.sha256" "$OUT/"
+mv "dist.noindex/Sparehost-$VERSION.dmg" "dist.noindex/Sparehost-$VERSION.dmg.sha256" "$OUT/"
 
 # 2. The update: the app in a ZIP, signed with the update key (its public half is SUPublicEDKey inside the app).
 ZIP="$OUT/Sparehost-$VERSION.zip"

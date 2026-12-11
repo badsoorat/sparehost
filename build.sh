@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds Sparehost.app from this repo. Nothing is installed or switched: the app lands in ./dist (or $DIST).
+# Builds Sparehost.app from this repo. Nothing is installed or switched: the app lands in ./dist.noindex (or $DIST);
+# the .noindex ending keeps build copies out of Spotlight and the Apps list.
 # package.sh packs it into a DMG; release.sh does both for a release.
 #   ./build.sh                                  Sparehost 1.0.0, signed with "Sparehost Code Signing" if you have it
 #   VERSION=1.0.1 ./build.sh                    another version (its build number follows from it)
@@ -10,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 HERE="$PWD"
-DIST="${DIST:-$HERE/dist}"
+DIST="${DIST:-$HERE/dist.noindex}"
 mkdir -p "$DIST"
 [ "$(uname -m)" = arm64 ] || { echo "Sparehost needs Apple silicon." >&2; exit 1; }
 

@@ -71,7 +71,7 @@ final class CLI {
                 if args.flags.contains("window") { _ = try await host(name, action: "show") }
                 if !quietStartup { try printJSON(["name": name, "state": "already-running"]) }; return
             }
-            guard FileManager.default.fileExists(atPath: toolsURL.appendingPathComponent("TerminalMacGuest.app").path) else { throw Failure("Guest tools are missing. Build Sparehost with ./build.sh and open dist/Sparehost.app.") }
+            guard FileManager.default.fileExists(atPath: toolsURL.appendingPathComponent("TerminalMacGuest.app").path) else { throw Failure("Guest tools are missing. Build Sparehost with ./build.sh and open dist.noindex/Sparehost.app.") }
             let log = directory.appendingPathComponent("runtime.log")
             if !FileManager.default.fileExists(atPath: log.path) { FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
             let logHandle = try FileHandle(forWritingTo: log)

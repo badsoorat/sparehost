@@ -36,8 +36,8 @@ The DMG's SHA-256 is next to it in the release (`.sha256`).
 Needs Swift: Xcode's Command Line Tools are enough (`xcode-select --install`).
 
 ```sh
-./build.sh                  # dist/Sparehost.app; fetches Sparkle, the updater, once and checks its checksum
-./package.sh --no-build     # dist/Sparehost-1.0.0.dmg
+./build.sh                  # dist.noindex/Sparehost.app (.noindex keeps it out of Spotlight); fetches Sparkle, the updater, once and checks its checksum
+./package.sh --no-build     # dist.noindex/Sparehost-1.0.0.dmg
 bash scripts/test.sh        # the core tests, without Xcode
 ```
 

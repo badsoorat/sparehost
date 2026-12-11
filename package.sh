@@ -1,12 +1,12 @@
 #!/bin/bash
-# Packs Sparehost into one file to install on other Macs: dist/Sparehost-VERSION.dmg (Sparehost.app, a shortcut to
+# Packs Sparehost into one file to install on other Macs: dist.noindex/Sparehost-VERSION.dmg (Sparehost.app, a shortcut to
 # Applications, and a short "Read Me"). Offline; installs nothing here.
 #   ./package.sh             build first (build.sh, which takes VERSION and SIGN_IDENTITY), then pack
-#   ./package.sh --no-build  pack the app already in dist/
+#   ./package.sh --no-build  pack the app already in dist.noindex/
 set -euo pipefail
 cd "$(dirname "$0")"
 HERE="$PWD"
-DIST="${DIST:-$HERE/dist}"
+DIST="${DIST:-$HERE/dist.noindex}"
 [ "${1:-}" = "--no-build" ] || DIST="$DIST" ./build.sh
 APP="$DIST/Sparehost.app"
 codesign --verify --deep --strict "$APP"

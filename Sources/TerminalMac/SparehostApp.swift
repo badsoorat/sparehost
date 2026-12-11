@@ -201,7 +201,10 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         let on = library.runtimes.values.sorted { $0.name < $1.name }
         guard !on.isEmpty else {
             // Keep the tabs for next time: closing windows while the app ends must not save an empty layout.
-            if library.isApp { library.restartOnLaunch = [] }
+            // When this is Quit's second time round (the last virtual Mac has just stopped), keep the restart list.
+            if library.isApp {
+                library.restartOnLaunch = RestartOnLaunch.afterQuit(saved: library.restartOnLaunch, running: [], quitting: library.quitting)
+            }
             MachineWindowController.saveLayout()
             library.quitting = true
             return .terminateNow
@@ -219,7 +222,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             }
             return .terminateCancel
         }
-        if library.isApp { library.restartOnLaunch = on.map(\.name) }
+        if library.isApp { library.restartOnLaunch = RestartOnLaunch.afterQuit(saved: library.restartOnLaunch, running: on.map(\.name), quitting: false) }
         MachineWindowController.saveLayout()
         library.quitting = true
         var cannot: [MachineRuntime] = []
