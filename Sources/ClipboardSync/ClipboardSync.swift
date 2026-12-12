@@ -2,20 +2,27 @@
 // When it is on, anything copied on either desktop can be pasted into the other, passwords from a password manager included.
 //
 // Both sides run this same code: Sparehost on this Mac (side .host) and "Sparehost Companion" inside the virtual Mac
-// (side .guest). They meet in a folder both can reach, the VM's control share: exchange/clipboard/ on this Mac,
-// /Volumes/My Shared Files/control/clipboard inside the VM. Nothing goes over a network.
+// (side .guest). Since 1.0.2 they talk over a direct line (TerminalMacCore's Line): Apple's virtio socket device, which
+// joins this Mac's Sparehost and that one virtual Mac only. No network, no port another Mac or VM can reach, and no
+// files: a copy goes from one clipboard to the other in memory.
 //
-//   host-on      written by Sparehost every second while the toggle is on: a counter, so the guest needs no shared clock
-//   guest-alive  written by Sparehost Companion every second while it runs: a counter, so Sparehost knows it is there
-//   to-guest     the latest copy on this Mac, waiting for the virtual Mac (deleted as soon as it is pasted in)
-//   to-host      the latest copy in the virtual Mac, waiting for this Mac (same)
+// 1.0.0 and 1.0.1 passed copies through the shared folder under fixed file names (host-on, to-guest). The virtual Mac
+// kept a stale view of a file replaced under the same name, so after the first copy it believed sync was off: only
+// one copy crossed, and nothing came back (2026-12-11). Those files are deleted at start if a run left any.
 //
-// What crosses: everything an app put on the clipboard (text, links, formatted text, images, passwords), all types.
-// What stays: copied files (Finder puts only a link to the file on the clipboard; the other Mac has no such file),
-// and anything over 64 MB. Copies are never written to a log; logs say only how many types and how big.
-// Safety: a copy waits on disk only while the other side is there to take it, and never longer than 30 seconds;
-// turning the toggle off, or Sparehost stopping, deletes whatever is waiting (the guest deletes it too when the
-// host's counter stops).
+// The line: Sparehost listens on port `port` of the virtual Mac's socket device; the companion connects to the host
+// and tries again every 2 seconds, so either can start first. Messages (dictionaries, "t" says which):
+//   hello  companion → Sparehost, once: its build
+//   state  Sparehost → companion, on connecting and at every toggle: "on" true or false
+//   clip   either way: every item and every type on the clipboard ("items")
+//   ping   either way, every second; a side that hears nothing for 3.5 s counts the other as gone
+//
+//   files … fetch, file, done, failed   copied files (FileTransfer.swift): the list at the copy, the files at the paste
+//
+// What crosses: everything on the clipboard (when sync is on, both Macs share one clipboard, whatever is on it): text, links, formatted text, images, passwords, every type an app put there, up to
+// 512 MB; and copied files and folders, of any size, which cross when they are pasted. Copies are never written to a
+// log; logs say only how many and how big. Copied files wait in a private cache folder only until the next files copy,
+// sync off, or quitting.
 import AppKit
 import TerminalMacCore
 import Darwin
@@ -24,173 +31,305 @@ import Darwin
 public final class ClipboardSync {
     public enum Side { case host, guest }
 
+    /// The socket port Sparehost listens on, in each virtual Mac's own socket device.
+    public static let port: UInt32 = 21328
+    /// 1.0.1's folder in the control share; only cleaned up now.
     public static let folderName = "clipboard"
-    public static let limit = 64 * 1024 * 1024
+    public static let limit = 512 * 1024 * 1024
     static let fileURL = NSPasteboard.PasteboardType.fileURL.rawValue          // public.file-url
-    static let quietAfter: TimeInterval = 3.5    // a counter that hasn't moved for this long means the other side is gone
-    static let staleAfter: TimeInterval = 30     // a copy nobody picked up is deleted after this
+    static let quietAfter: TimeInterval = 3.5    // nothing heard for this long: the other side is gone
+    static let dropAfter: TimeInterval = 10      // nothing heard for this long: close the line (the companion reconnects)
 
     public let side: Side
-    let box: Mailbox
-    let boxPath: String
     let pasteboard: NSPasteboard
     let log: (String) -> Void
+    let build: Int
 
+    var line: Line? { didSet { wire.line = line } }
+    var lastPing = Date.distantPast
+    let wire = Wire()
+    let inbox = DispatchQueue(label: "sparehost.clipboard.inbox")
+    let sender: FileSender
+    let receiver: FileReceiver
     /// The pasteboard's changeCount we already dealt with: sent, skipped, or written by us.
     var handled: Int
-    var counter = 0
-    var lastBeat = Date.distantPast
-    var otherCounter: String?
-    var otherMoved = Date.distantPast
-    var sentAt: Date?
+    /// Guest: what Sparehost last said about the toggle.
+    var hostOn = false
+    var connecting = false
+    var nextConnect = Date.distantPast
     var timer: Timer?
-    /// Host: the toggle. Guest: whether the host's counter is moving.
+    /// Host: the toggle. Guest: whether Sparehost is there with sync on.
     public private(set) var on = false
+    /// Host: the companion's build, from its hello.
+    public private(set) var otherBuild: Int?
 
-    public init(side: Side, folder: URL, pasteboard: NSPasteboard = .general, log: @escaping (String) -> Void) throws {
+    /// `legacyFolder`: 1.0.1's clipboard folder, emptied of anything a run left there.
+    public init(side: Side, legacyFolder: URL? = nil, build: Int = 0, pasteboard: NSPasteboard = .general,
+                log: @escaping (String) -> Void) {
         self.side = side
         self.pasteboard = pasteboard
         self.log = log
-        if !FileManager.default.fileExists(atPath: folder.path) {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        }
-        box = try Mailbox(folder)
-        boxPath = folder.path
+        self.build = build
         handled = pasteboard.changeCount
+        let logger: @Sendable (String) -> Void = { message in DispatchQueue.main.async { log(message) } }
+        sender = FileSender(log: logger)
+        // Each process's copies wait in a folder named after it, so a second Sparehost process (a `sparehost start`
+        // beside the app) never deletes the first one's.
+        receiver = FileReceiver(base: Self.cacheRoot().appendingPathComponent("\(getpid())-\(UUID().uuidString)"),
+                                wire: wire, log: logger)
+        if !Self.cacheCleaned {
+            Self.cacheCleaned = true
+            Self.removeLeftovers()
+        }
+        if let legacyFolder {
+            for name in ["host-on", "guest-alive", "to-guest", "to-host"] {
+                unlink(legacyFolder.appendingPathComponent(name).path)
+            }
+        }
     }
 
-    var mine: String { side == .host ? "host-on" : "guest-alive" }
-    var theirs: String { side == .host ? "guest-alive" : "host-on" }
-    var outgoing: String { side == .host ? "to-guest" : "to-host" }
-    var incoming: String { side == .host ? "to-host" : "to-guest" }
+    /// On the host: whether Sparehost Companion is on the line. On the guest: whether Sparehost is.
+    public var otherSideThere: Bool {
+        guard let line, line.isOpen else { return false }
+        return Date().timeIntervalSince(line.lastHeard) < Self.quietAfter
+    }
 
-    /// Whether the other side's counter moved recently: on the host, whether Sparehost Companion runs in the VM.
-    public var otherSideThere: Bool { Date().timeIntervalSince(otherMoved) < Self.quietAfter }
+    /// Where copied files from the other side wait to be pasted: this app's own cache folder.
+    static func cacheRoot() -> URL {
+        if let cacheOverride { return cacheOverride }
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return caches.appendingPathComponent(Bundle.main.bundleIdentifier ?? "sparehost").appendingPathComponent("clipboard")
+    }
+    static var cacheCleaned = false
+
+    /// Deletes what processes that have ended left in the cache folder.
+    static func removeLeftovers() {
+        let root = cacheRoot()
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] {
+            if let pid = Int32(name.prefix { $0 != "-" }), pid > 0, kill(pid, 0) == 0 || errno == EPERM { continue }
+            try? FileManager.default.removeItem(at: root.appendingPathComponent(name))
+        }
+    }
+    /// Tests only: a cache folder of their own.
+    public static var cacheOverride: URL?
 
     // MARK: Running
 
     /// Host: the toggle. On sends what is on this Mac's clipboard now (the usual order is copy, then remember the
-    /// toggle); off deletes anything waiting.
+    /// toggle); off tells the companion to stop.
     public func setOn(_ value: Bool) {
         guard side == .host, value != on else { return }
         on = value
-        if value {
-            handled = -1
-            startTimer()
-            log("clipboard: sync on")
+        if value { handled = -1 } else { sender.offer(nil); receiver.clear() }
+        line?.send(["t": "state", "on": value])
+        log("clipboard: sync \(value ? "on" : "off")")
+        if value { tick() }
+    }
+
+    /// Host: a new connection from the companion (VZVirtioSocketListener). It replaces any earlier one.
+    /// (The guest connects by itself; tests attach both sides to a socket pair.)
+    public func attach(fd: Int32, close: (() -> Void)? = nil) {
+        open(makeLine(fd: fd, close: close))
+        if side == .host {
+            line?.send(["t": "state", "on": on])
+            log("clipboard: Sparehost Companion is on the line")
         } else {
-            clear()
-            stopTimer()
-            log("clipboard: sync off")
+            line?.send(["t": "hello", "build": build])
         }
     }
 
-    /// Guest: always runs, quietly, waiting for the host's counter.
-    public func runAsGuest() {
-        guard side == .guest else { return }
-        startTimer()
-    }
-
-    func startTimer() {
+    /// Host and guest: the clock that watches this Mac's clipboard and the line. Host: from the virtual Mac's start.
+    /// Guest: from the companion's launch, connecting to Sparehost and trying again every 2 seconds.
+    public func run() {
         guard timer == nil else { return }
-        tick()
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+        tick()
     }
-    func stopTimer() { timer?.invalidate(); timer = nil }
 
-    /// Host: when Sparehost quits for any reason (Quit, the guest shutting down, a forced stop), whatever waits in the
-    /// folder is deleted on the way out.
-    /// runs two virtual Macs in one process, so every folder used is remembered (set on the main thread).
-    nonisolated(unsafe) static var exitFolders: [String] = []
-    public func clearOnExit() {
-        guard side == .host, !Self.exitFolders.contains(boxPath) else { return }
-        if Self.exitFolders.isEmpty {
-            atexit {
-                for folder in ClipboardSync.exitFolders {
-                    for name in ["host-on", "to-guest", "to-host"] { unlink(folder + "/" + name) }
-                }
+    /// Ends the line and the clock (the virtual Mac stopped, or Sparehost quits).
+    public func stop() {
+        timer?.invalidate(); timer = nil
+        line?.close(); line = nil
+        sender.offer(nil); receiver.clear()
+    }
+
+    private func open(_ new: Line) {
+        line?.close()
+        line = new
+    }
+
+    /// A line whose messages arrive on `inbox`: copied files are handled there (the main thread may be waiting for
+    /// them, in a paste), everything else goes on to the main thread.
+    private func makeLine(fd: Int32, close: (() -> Void)?) -> Line {
+        let toMain: @Sendable ([String: Any]) -> Void = { [weak self] message in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.receive(message) } }
+        }
+        let closed: @Sendable () -> Void = { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.lineClosed() } }
+        }
+        return Line(fd: fd, closeSocket: close, queue: inbox,
+                    onMessage: Self.router(sender: sender, receiver: receiver, wire: wire, main: toMain),
+                    onClose: { [receiver] in receiver.lineClosed(); closed() })
+    }
+
+    nonisolated static func router(sender: FileSender, receiver: FileReceiver, wire: Wire,
+                                   main: @escaping @Sendable ([String: Any]) -> Void) -> ([String: Any]) -> Void {
+        { message in
+            switch message["t"] as? String {
+            case "file", "done", "failed": receiver.handle(message)
+            case "fetch": if let id = message["id"] as? String, let line = wire.line { sender.stream(id, over: line) }
+            default: main(message)
             }
         }
-        Self.exitFolders.append(boxPath)
     }
 
-    /// Deletes everything this side may have left in the folder: its counter and both copies.
-    public func clear() {
-        for name in [mine, outgoing, incoming] { box.remove(name) }
-        sentAt = nil
+    private func lineClosed() {
+        guard let line, !line.isOpen else { return }
+        self.line = nil
+        otherBuild = nil
+        hostOn = false
+        if side == .guest && on { on = false; sender.offer(nil); receiver.clear(); log("clipboard: the line to Sparehost closed") }
+        if side == .host { log("clipboard: Sparehost Companion left the line") }
     }
 
     func tick() {
         let now = Date()
-        // The other side's counter.
-        let seen = (try? box.read(theirs, limit: 64)).flatMap { String(data: $0, encoding: .utf8) }
-        if let seen, seen != otherCounter { otherCounter = seen; otherMoved = now }
-
-        if side == .guest {
-            let hostOn = otherSideThere
-            if hostOn != on {
-                on = hostOn
-                if hostOn { handled = pasteboard.changeCount; log("clipboard: Sparehost turned sync on") }
-                else { box.remove(outgoing); box.remove(incoming); sentAt = nil; log("clipboard: sync off") }
-            }
+        if side == .guest { connectIfNeeded(now) }
+        guard let line, line.isOpen else { return }
+        if now.timeIntervalSince(lastPing) >= 1 { lastPing = now; line.send(["t": "ping"]) }
+        if now.timeIntervalSince(line.lastHeard) > Self.dropAfter && !sender.busy {
+            log("clipboard: nothing heard on the line for \(Int(Self.dropAfter)) s; closing it")
+            line.close(); return
         }
-        // My counter: on the guest always (so Sparehost can tell it is installed), on the host while the toggle is on.
-        if now.timeIntervalSince(lastBeat) >= 1 {
-            lastBeat = now
-            counter &+= 1
-            try? box.write(Data(String(counter).utf8), named: mine)
+        if side == .guest {
+            // On while Sparehost says so and the line is up (a quiet spell, such as a big copy being packed, isn't off).
+            let nowOn = hostOn && line.isOpen
+            if nowOn != on {
+                on = nowOn
+                // What was on the virtual Mac's clipboard before sync was on stays here.
+                if nowOn { handled = pasteboard.changeCount; log("clipboard: Sparehost turned sync on") }
+                else { sender.offer(nil); receiver.clear(); log("clipboard: sync off") }
+            }
         }
         guard on else { return }
-
-        // A copy from the other side: put it on this Mac's clipboard, then delete it.
-        if let data = try? box.read(incoming, limit: Self.limit) {
-            box.remove(incoming)
-            if let items = Self.decode(data) {
-                Self.write(items, to: pasteboard)
-                handled = pasteboard.changeCount
-                log("clipboard: received \(Self.describe(items))")
-            }
-        }
-        // A copy nobody picked up in time is deleted.
-        if let sentAt, now.timeIntervalSince(sentAt) > Self.staleAfter {
-            box.remove(outgoing); self.sentAt = nil
-            log("clipboard: the last copy was not picked up in \(Int(Self.staleAfter)) s; deleted")
-        }
         // A new copy here: send it while the other side is there (else wait; it goes as soon as the other side is).
         let change = pasteboard.changeCount
-        guard change != handled, otherSideThere else { return }
+        guard change != handled, line.isOpen else { return }
         handled = change
+        // Our own promise of the other side's files: nothing to send back.
+        if pasteboard.pasteboardItems?.first?.string(forType: FileReceiver.marker) != nil { return }
         switch Self.snapshot(pasteboard) {
         case .skip(let why):
             log("clipboard: not sent (\(why))")
+        case .files(let urls):
+            offerFiles(urls)
         case .items(let items):
-            guard let data = Self.encode(items) else { log("clipboard: not sent (could not pack it)"); return }
-            do {
-                try box.write(data, named: outgoing)
-                sentAt = now
-                log("clipboard: sent \(Self.describe(items))")
-            } catch { log("clipboard: not sent (\(error.localizedDescription))") }
+            if line.send(["t": "clip", "items": items]) { log("clipboard: sent \(Self.describe(items))") }
+            else { log("clipboard: not sent (the line just closed)") }
         }
+    }
+
+    /// Copied files: their list goes now (walked off the main thread); the files go when the other side pastes.
+    private func offerFiles(_ urls: [URL]) {
+        let id = UUID().uuidString
+        sender.offer(id, urls)
+        let (sender, wire, log) = (sender, wire, log)
+        Task.detached {
+            let list = FileSender.manifest(urls)
+            await MainActor.run {
+                guard !list.items.isEmpty, sender.isOffered(id) else { return }
+                if wire.line?.send(["t": "files", "id": id, "items": list.items, "total": list.total]) == true {
+                    log("clipboard: sent a list of \(list.items.count) copied item\(list.items.count == 1 ? "" : "s"), \(ByteCountFormatter.string(fromByteCount: list.total, countStyle: .file)); they cross when pasted")
+                }
+            }
+        }
+    }
+
+    private func receive(_ message: [String: Any]) {
+        switch message["t"] as? String {
+        case "hello":
+            otherBuild = message["build"] as? Int
+        case "state":
+            hostOn = message["on"] as? Bool ?? false
+            tick()
+        case "clip":
+            // Only while sync is on: on the host the toggle, on the guest what Sparehost last said.
+            guard side == .host ? on : hostOn, let items = message["items"] as? [[String: Data]], !items.isEmpty else { return }
+            Self.write(items, to: pasteboard)
+            handled = pasteboard.changeCount
+            log("clipboard: received \(Self.describe(items))")
+        case "files":
+            guard side == .host ? on : hostOn, let id = message["id"] as? String,
+                  let list = message["items"] as? [[String: Any]] else { return }
+            // Each name must be a plain name (ClipFiles); the files themselves come at the paste.
+            let names = list.compactMap { $0["name"] as? String }.filter { ClipFiles.safeComponents($0)?.count == 1 }
+            guard !names.isEmpty else { return }
+            let total = (message["total"] as? NSNumber)?.int64Value ?? 0
+            pasteboard.clearContents()
+            pasteboard.writeObjects(receiver.items(for: id, names: names, total: total))
+            handled = pasteboard.changeCount
+            log("clipboard: received a list of \(names.count) copied item\(names.count == 1 ? "" : "s"), \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file)); they cross when pasted")
+        default:
+            break
+        }
+    }
+
+    // MARK: The guest's side of the line
+
+    private func connectIfNeeded(_ now: Date) {
+        guard line == nil, !connecting, now >= nextConnect else { return }
+        connecting = true
+        nextConnect = now.addingTimeInterval(2)
+        Task.detached { [port = Self.port] in
+            let fd = Self.connectToHost(port)
+            await MainActor.run { [weak self] in
+                guard let self else { if fd >= 0 { Darwin.close(fd) }; return }
+                self.connecting = false
+                guard fd >= 0 else { return }
+                self.open(self.makeLine(fd: fd, close: nil))
+                self.line?.send(["t": "hello", "build": self.build])
+                self.log("clipboard: on the line to Sparehost")
+            }
+        }
+    }
+
+    /// A socket to Sparehost on this virtual Mac's socket device (the host is CID 2), or -1.
+    nonisolated static func connectToHost(_ port: UInt32) -> Int32 {
+        let fd = socket(AF_VSOCK, SOCK_STREAM, 0)
+        guard fd >= 0 else { return -1 }
+        var address = sockaddr_vm()
+        address.svm_len = UInt8(MemoryLayout<sockaddr_vm>.size)
+        address.svm_family = sa_family_t(AF_VSOCK)
+        address.svm_port = port
+        address.svm_cid = UInt32(VMADDR_CID_HOST)
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_vm>.size)) }
+        }
+        if result != 0 { Darwin.close(fd); return -1 }
+        return fd
     }
 
     // MARK: The clipboard's contents
 
-    public enum Snapshot: Equatable { case items([[String: Data]]), skip(String) }
+    public enum Snapshot: Equatable { case items([[String: Data]]), files([URL]), skip(String) }
 
-    /// Everything on the clipboard, every item and every type, unless it is copied files, empty, or too big.
+    /// Everything on the clipboard: copied files (as their places on disk), or every item and every type.
     public static func snapshot(_ pasteboard: NSPasteboard) -> Snapshot {
         guard let items = pasteboard.pasteboardItems, !items.isEmpty else { return .skip("the clipboard is empty") }
+        if items.contains(where: { $0.types.contains { $0.rawValue == fileURL } }) {
+            let urls = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+            return urls.isEmpty ? .skip("copied files that aren't on this Mac's disk") : .files(urls)
+        }
         var out: [[String: Data]] = []
         var total = 0
         for item in items {
-            if item.types.contains(where: { $0.rawValue == fileURL }) { return .skip("copied files stay on their own Mac") }
             var types: [String: Data] = [:]
             for type in item.types {
                 guard let data = item.data(forType: type) else { continue }
                 total += data.count
-                if total > limit { return .skip("over 64 MB") }
+                if total > limit { return .skip("over 512 MB; copy it as a file instead") }
                 types[type.rawValue] = data
             }
             if !types.isEmpty { out.append(types) }
@@ -206,13 +345,6 @@ public final class ClipboardSync {
             return item
         }
         pasteboard.writeObjects(objects)
-    }
-
-    public static func encode(_ items: [[String: Data]]) -> Data? {
-        try? PropertyListSerialization.data(fromPropertyList: items, format: .binary, options: 0)
-    }
-    public static func decode(_ data: Data) -> [[String: Data]]? {
-        (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [[String: Data]]
     }
 
     /// For the log: how many types and how big. Never the contents.

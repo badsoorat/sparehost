@@ -103,8 +103,8 @@ struct ClipboardToggle {
     let set: (Bool) -> Void
     /// Whether Sparehost Companion runs inside the virtual Mac (its counter moves).
     let guestThere: () -> Bool
-    /// Opens Sparehost Companion inside the virtual Mac by itself (Companion.open); answers whether it now runs.
-    var openGuest: (@escaping (Bool) -> Void) -> Void = { $0(false) }
+    /// Opens Sparehost Companion inside the virtual Mac by itself (Companion.open); answers how it went.
+    var openGuest: (@escaping (Companion.Outcome) -> Void) -> Void = { $0(.failed) }
 }
 
 // MARK: - The toolbar
@@ -132,6 +132,8 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     private var keyToolbarItems: [NSToolbarItem] = []
     private var clipboardOnSince: Date?
     private var setupShown = false
+    /// The virtual Mac was at its login screen when Sparehost last tried to open Sparehost Companion.
+    private var waitingForLogin = false
     /// The front tab's virtual Mac: its own Sync clipboard and Resize with Window settings (vm.<name>.…).
     private(set) var vmName: String?
     /// false when a window owns the toolbar and asks this for its items.
@@ -340,7 +342,11 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
 
     private func clipboardTip(on: Bool) -> String {
         guard on else { return "Sync clipboard: off. Click to share the clipboard with the virtual Mac." }
-        if clipboard?.guestThere() == false { return "Sync clipboard: on, waiting for Sparehost Companion in the virtual Mac" }
+        if clipboard?.guestThere() == false {
+            return waitingForLogin ? "Sync clipboard: on. It starts once you log in to the virtual Mac."
+                                   : "Sync clipboard: on, waiting for Sparehost Companion in the virtual Mac"
+        }
+        waitingForLogin = false
         return "Sync clipboard: on. Anything you copy on either Mac can be pasted on the other."
     }
 
@@ -356,8 +362,9 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     }
 
     /// Every second: the tooltip follows the guest. If it is on and Sparehost Companion hasn't answered in 4 seconds,
-    /// Sparehost opens it in the virtual Mac by itself, so the user never opens a file in the virtual Mac;
-    /// only if that fails does it say, once, how to open it by hand.
+    /// Sparehost opens it in the virtual Mac by itself, so the user never opens a file in the virtual Mac. At the login
+    /// screen it says nothing and tries again every 15 seconds (the companion also opens itself at login); only if
+    /// opening fails in a logged-in desktop does it say, once, how to open it by hand.
     private func refreshClipboard() {
         guard let clipboard, let group = clipboardItem else { return }
         let on = clipboard.isOn()
@@ -366,11 +373,18 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
               let window, window.isVisible, window.attachedSheet == nil else { return }
         setupShown = true
         stderr("toolbar: Sync clipboard is on, Sparehost Companion not running in the virtual Mac yet; opening it")
-        clipboard.openGuest { [weak self] running in
-            guard !running, let self, let window = self.window, window.attachedSheet == nil else { return }
+        clipboard.openGuest { [weak self] outcome in
+            guard let self else { return }
+            if outcome == .loginScreen {
+                self.waitingForLogin = true
+                self.setupShown = false
+                if self.clipboardOnSince != nil { self.clipboardOnSince = Date().addingTimeInterval(11) }
+                return
+            }
+            guard outcome == .failed, let window = self.window, window.attachedSheet == nil else { return }
             let alert = NSAlert()
             alert.messageText = "Open Sparehost Companion once"
-            alert.informativeText = "Sparehost couldn't open it by itself (is the virtual Mac logged in?). In the virtual Mac, open Finder, choose Go ▸ Go to Folder, type /Volumes/My Shared Files/tools and open Sparehost Companion. Syncing starts as soon as it runs; Sync clipboard stays on here."
+            alert.informativeText = "Sparehost couldn't open it by itself. In the virtual Mac, open Finder, choose Go ▸ Go to Folder, type /Volumes/My Shared Files/tools and open Sparehost Companion. Syncing starts as soon as it runs; Sync clipboard stays on here."
             alert.addButton(withTitle: "OK")
             alert.beginSheetModal(for: window)
         }

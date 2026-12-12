@@ -124,6 +124,10 @@ final class CLI {
             try store.save(machine)
             try printJSON(["name": name, "display": "\(machine.width)×\(machine.height) points at \(machine.displayScale)x"])
         case "action": try await action(tail)
+        case "settings": try await settingsCommand(tail)
+        case "set": try await setCommand(tail)
+        case "updates": try await updatesCommand(tail)
+        case "installers": try await installersCommand(tail)
         case "mcp":
             let args = try Arguments(tail, flags: ["config"])
             let name = try args.machineName(default: store.defaultName)
@@ -275,6 +279,14 @@ final class CLI {
     action [NAME] type 'text'
     action [NAME] key cmd+space
     action [NAME] scroll --dy -300 [--dx 0 --x 640 --y 400]
+
+    settings [NAME]             Sparehost's settings, or a virtual Mac's, as JSON
+    set NAME SETTING on|off     A virtual Mac's: clipboard, passwordless, unlocked, awake,
+                                resize-with-window; screen sharp|standard (while it's off)
+    set SETTING on|off          Sparehost's: toolbar-in-full-screen, ask-before-closing-tab,
+                                check-updates, install-updates
+    updates [--check]           Version and update settings; --check checks now (app open)
+    installers [delete BUILD --yes]  Kept macOS installers; delete frees the space for good
 
     mcp [NAME]                  MCP server (stdio) with computer-use tools for agents:
                                 claude mcp add terminal-mac -- terminal-mac mcp

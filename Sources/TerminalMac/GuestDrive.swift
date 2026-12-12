@@ -18,7 +18,9 @@ enum GuestActions {
     /// Sends one guest action; the reply is the same as the guest helper's. A screenshot is written to the virtual Mac's
     /// exchange folder as image-<request id>.png, where the helper wrote it.
     static func call(_ request: Request, store: Store, name: String) async throws -> Reply {
-        let directory = try store.directory(name)
+        try await call(request, directory: try store.directory(name), name: name)
+    }
+    static func call(_ request: Request, directory: URL, name: String) async throws -> Reply {
         var arguments = request.arguments
         arguments["verb"] = request.action
         arguments["requestID"] = request.id.uuidString
@@ -26,7 +28,14 @@ enum GuestActions {
         do {
             return try await Mailbox(directory.appendingPathComponent("host-control")).call(wrapped)
         } catch let error where fallsBack(error) {
-            return try await Mailbox(directory.appendingPathComponent("exchange")).call(request)
+            let helper = try Mailbox(directory.appendingPathComponent("exchange"))
+            if ["screenshot", "snapshot"].contains(request.action) {
+                // The helper picks a request up within a second when it runs; if it doesn't, neither way can take the
+                // picture: say so plainly (ScreenshotRule) in about 3 seconds instead of a bare timeout.
+                do { _ = try await helper.call(Request(action: "status", timeout: 3)) }
+                catch let timeout as MailboxTimeout where !timeout.pickedUp { throw Failure(ScreenshotRule.unavailable(name)) }
+            }
+            return try await helper.call(request)
         }
     }
 
@@ -67,7 +76,13 @@ enum GuestDrive {
                     "screenRecording": "true", "accessibility": "true", "version": sparehostVersion]
         case "screenshot", "snapshot":
             guard let id = arguments["requestID"], UUID(uuidString: id) != nil else { throw Failure("Missing request id") }
-            let image = try await driver.screenshot()
+            // The picture Sparehost's own window shows, while it is on screen (ViewPicture: Apple's screenshot call is
+            // never used). Otherwise the guest helper takes it (GuestActions), or the agent is told why it can't.
+            let screen = runtime.screen
+            guard ScreenshotRule.direct(screen) else { throw Failure("\(unavailable): its screen view is \(screen.rawValue)") }
+            guard let image = ViewPicture.take(runtime.view) else {
+                throw Failure("\(unavailable): the window has no picture of the screen yet")
+            }
             let sized = scale == 1 ? image : (resize(image, to: points) ?? image)
             guard let png = pngData(sized) else { throw Failure("Cannot encode the screenshot") }
             let name = "image-\(id).png"

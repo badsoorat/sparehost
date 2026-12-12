@@ -1,5 +1,6 @@
-// Sparehost Companion: Sparehost's own small app inside the virtual Mac. It does the virtual Mac's half of two Sparehost
-// settings: Sync clipboard (ClipboardSync.swift) and Make Sparehost passwordless (Passwordless.swift). It runs inside the
+// Sparehost Companion: Sparehost's own small app inside the virtual Mac. It does the virtual Mac's half of four Sparehost
+// settings: Sync clipboard (ClipboardSync.swift, over a direct line to Sparehost since 1.0.2), Make it passwordless
+// (Passwordless.swift), and Keep it awake and Keep it unlocked (KeepSwitches.swift, 1.0.2). It runs inside the
 // virtual Mac only, with no window and no Dock icon, and needs no permissions. It is its own app, not part of the
 // guest helper, because the helper is terminal-mac's release, signed by them: the virtual Mac's Screen Recording and
 // Accessibility yes belong to that signature, and a changed helper would have to be allowed again.
@@ -93,6 +94,9 @@ final class Agent: NSObject, NSApplicationDelegate {
         }
         if installIfNeeded() { return }
         say("macOS \(GuestOS.version) (\(GuestOS.build))")
+        // Sync clipboard: the direct line to Sparehost (1.0.2) needs no shared folder, so it starts right away.
+        let s = ClipboardSync(side: .guest, build: bundleVersion(Bundle.main.bundleURL), log: say)
+        s.run(); sync = s
         if SharedFolder.isReady(control) { start() } else { waitForSharedFolder() }
     }
 
@@ -135,11 +139,9 @@ final class Agent: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The shared folder is there: sync the clipboard, answer Sparehost, open at every login, update from the shared copy.
+    /// The shared folder is there: answer Sparehost, open at every login, update from the shared copy.
     func start() {
         do {
-            let s = try ClipboardSync(side: .guest, folder: control.appendingPathComponent(ClipboardSync.folderName), log: say)
-            s.runAsGuest(); sync = s
             requests = try Mailbox(control.appendingPathComponent(CompanionLink.folder), create: true)
         } catch {
             alert("Sparehost Companion", "The shared folder isn't there (\(error.localizedDescription)). Is this the virtual Mac Sparehost started?")
@@ -154,7 +156,7 @@ final class Agent: NSObject, NSApplicationDelegate {
             alert("Sparehost Companion is ready",
                   "It runs in the background in this virtual Mac and opens at every login. Sparehost's Sync clipboard and Make Sparehost passwordless work through it.")
         }
-        // Sparehost's requests: what the passwordless setting is now, and turning it on or off.
+        // Sparehost's requests: what the switches show now, and turning one on or off.
         timers.append(Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.serve() }
         })
@@ -184,19 +186,36 @@ final class Agent: NSObject, NSApplicationDelegate {
     func handle(_ request: Request, _ box: Mailbox) async {
         switch request.action {
         case "state":
+            // What the switches show, read from macOS's own settings (off the main thread: a few small commands).
+            let hasPassword = KeepSwitches.hasPassword()
+            let (awake, unlocked) = await Task.detached { (KeepSwitches.isAwake, KeepSwitches.isUnlocked) }.value
             try? box.respond(Reply(id: request.id, values: [
                 "passwordless": String(Passwordless.isOn), "user": NSUserName(),
+                "hasPassword": String(hasPassword), "awake": String(awake), "unlocked": String(unlocked),
                 "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?",
                 CompanionLink.osVersionKey: GuestOS.version, CompanionLink.osBuildKey: GuestOS.build]))
-        case "passwordless":
+        case "passwordless", "awake", "unlocked":
             let turnOn = request.arguments["on"] == "true"
-            say("passwordless: turning \(turnOn ? "on" : "off")")      // never the password
-            let lines = await Passwordless.run(turnOn: turnOn, password: request.arguments["password"] ?? "")
+            say("\(request.action): turning \(turnOn ? "on" : "off")")      // never a password
+            let script: String
+            switch (request.action, turnOn) {
+            case ("passwordless", true): script = Passwordless.on
+            case ("passwordless", false): script = Passwordless.off
+            case ("awake", true): script = KeepSwitches.awakeOn
+            case ("awake", false): script = KeepSwitches.awakeOff
+            case (_, true): script = KeepSwitches.unlockedOn
+            default: script = KeepSwitches.unlockedOff
+            }
+            let lines = await GuestScriptRunner.run(script, password: request.arguments["password"] ?? "",
+                                                    newPassword: request.arguments["newPassword"] ?? "")
+            KeepSwitches.passwordChecked = nil      // the password may have changed
             if let failure = lines.first(where: { $0.hasPrefix("FAIL|") }) {
                 try? box.respond(Reply(id: request.id, error: String(failure.dropFirst(5))))
             } else {
-                try? box.respond(Reply(id: request.id, values: ["passwordless": String(Passwordless.isOn),
-                                                                "steps": lines.joined(separator: "\n")]))
+                let (awake, unlocked) = await Task.detached { (KeepSwitches.isAwake, KeepSwitches.isUnlocked) }.value
+                try? box.respond(Reply(id: request.id, values: [
+                    "passwordless": String(Passwordless.isOn), "awake": String(awake), "unlocked": String(unlocked),
+                    "hasPassword": String(KeepSwitches.hasPassword()), "steps": lines.joined(separator: "\n")]))
             }
         default:
             try? box.respond(Reply(id: request.id, error: "Unknown request: \(request.action)"))

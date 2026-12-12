@@ -5,7 +5,7 @@
 // Uses private Virtualization.framework classes. Found and checked by runtime inspection on macOS 26.6.2 (25G83),
 // 2026-12-10.
 //
-//   screen   VZGraphicsDisplay  -_takeScreenshotWithCompletionHandler:   v24@0:8@?16   block ^(id cgImage, NSError *error)
+//   screen   not used: VZGraphicsDisplay -_takeScreenshotWithCompletionHandler: stops the VM (see ViewPicture.swift)
 //   keys     _VZKeyboard        -sendKeyEvents:                          v24@0:8@16    NSArray<_VZKeyEvent *>
 //            _VZKeyEvent        -initWithType:keyCode:                   @28@0:8q16S24 type 0 = down, 1 = up; keyCode = macOS kVK_* code
 //   pointer  _VZScreenCoordinatePointingDevice -sendPointerEvents:      v24@0:8@16    NSArray<_VZScreenCoordinatePointerEvent *>
@@ -23,6 +23,10 @@
 // - scrollPhase must be 0, 1, 4, 8, 16 or 32 and momentumPhase 0, 1, 4 or 8, or the framework traps (crashes the app).
 //   This driver always sends 0/0, like Apple's own VNC server does.
 // - keyCode must be a macOS virtual key code up to 0xB2; anything unknown is dropped by the framework.
+// - The screenshot needs a VZVirtualMachineView that is drawing, which it does only while its window is on screen.
+//   With no view, or a view whose window is off screen (another Space, minimised, hidden), Apple's VM process stops
+//   on an assertion and the virtual Mac stops with it (2026-12-11, vm1 and a copy of it). GuestDrive asks
+//   ScreenshotRule first; keys, clicks and scrolling work in every state.
 
 import AppKit
 import CoreGraphics
@@ -59,10 +63,6 @@ import Virtualization
     init(npDeltaX: Double, deltaY: Double, acceleratedX: Double, acceleratedY: Double, scrollPhase: UInt, momentumPhase: UInt)
 }
 
-@objc protocol NPDisplay: NSObjectProtocol {
-    @objc(_takeScreenshotWithCompletionHandler:) func npTakeScreenshot(_ completion: @escaping (AnyObject?, NSError?) -> Void)
-}
-
 struct NoPortError: Error, CustomStringConvertible {
     let description: String
     init(_ text: String) { description = text }
@@ -73,7 +73,6 @@ enum NoPortAPI {
     static let needs: [(cls: String, sel: String)] = [
         ("VZVirtualMachine", "_keyboards"),
         ("VZVirtualMachine", "_pointingDevices"),
-        ("VZGraphicsDisplay", "_takeScreenshotWithCompletionHandler:"),
         ("_VZKeyboard", "sendKeyEvents:"),
         ("_VZKeyEvent", "initWithType:keyCode:"),
         ("_VZScreenCoordinatePointingDevice", "sendPointerEvents:"),
@@ -85,7 +84,6 @@ enum NoPortAPI {
     static let encodings: [String: String] = [
         "_keyboards": "@16@0:8",
         "_pointingDevices": "@16@0:8",
-        "_takeScreenshotWithCompletionHandler:": "v24@0:8@?16",
         "sendKeyEvents:": "v24@0:8@16",
         "initWithType:keyCode:": "@28@0:8q16S24",
         "sendPointerEvents:": "v24@0:8@16",
@@ -110,7 +108,7 @@ enum NoPortAPI {
         let problems = problems()
         guard problems.isEmpty else { throw NoPortError("private API changed: " + problems.joined(separator: "; ")) }
         let pairs: [(String, Protocol)] = [
-            ("VZVirtualMachine", NPVirtualMachine.self), ("VZGraphicsDisplay", NPDisplay.self),
+            ("VZVirtualMachine", NPVirtualMachine.self),
             ("_VZKeyboard", NPKeyboard.self), ("_VZKeyEvent", NPKeyEvent.self),
             ("_VZPointingDevice", NPPointingDevice.self), ("_VZScreenCoordinatePointerEvent", NPPointerEvent.self),
             ("_VZScrollWheelEvent", NPScrollWheelEvent.self),
@@ -213,22 +211,9 @@ final class NoPortDriver {
     var sizeInPixels: CGSize { display.sizeInPixels }
 
     // MARK: Screen
-
-    /// The display's current frame, straight from the VM process (no view, window or port needed).
-    func screenshot() async throws -> CGImage {
-        guard let shooter = (display as AnyObject) as? NPDisplay else { throw NoPortError("display has no screenshot method") }
-        return try await withCheckedThrowingContinuation { (done: CheckedContinuation<CGImage, Error>) in
-            shooter.npTakeScreenshot { object, error in
-                if let error { done.resume(throwing: error); return }
-                guard let object else { done.resume(throwing: NoPortError("screenshot returned nothing")); return }
-                if CFGetTypeID(object) == CGImage.typeID { done.resume(returning: object as! CGImage); return }
-                if let image = object as? NSImage, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-                    done.resume(returning: cg); return
-                }
-                done.resume(throwing: NoPortError("screenshot returned \(Swift.type(of: object))"))
-            }
-        }
-    }
+    // No screenshot here: Apple's `_takeScreenshotWithCompletionHandler:` stops the virtual Mac whenever its view isn't
+    // receiving pictures (2026-12-11 and 12, even with the window on screen). Pictures come from the window's own view
+    // instead (ViewPicture.swift).
 
     // MARK: Keyboard
 

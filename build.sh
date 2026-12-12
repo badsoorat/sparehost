@@ -22,8 +22,9 @@ SPAREHOST="${VERSION:-1.0.0}"     # the app's own version (release.sh passes VER
 # The build number, which is what the updater (Sparkle) compares: 1.2.3 → 10203, so a higher version is always newer.
 APP_BUILD="${BUILD_NUMBER:-$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))}"
 SIGN_IDENTITY="${SIGN_IDENTITY:-Sparehost Code Signing}"   # scripts/create-signing-identity.sh makes it; "-" = ad hoc
-CLIP_BUILD=5   # Sparehost Companion's build: raise it when ClipboardSync or SparehostCompanion change, so the copy inside
-               # the VM updates itself from the shared folder. 5 = the first public one.
+CLIP_BUILD=7   # Sparehost Companion's build: raise it when ClipboardSync or SparehostCompanion change, so the copy inside
+               # the VM updates itself from the shared folder. 5 = the first public one; 7 = 1.0.2 (Keep it awake,
+               # Keep it unlocked, blank passwords, the clipboard's direct line). GuestSwitches.neededBuild must match.
 WORK="${WORK:-$HOME/Library/Caches/sparehost-build}"
 
 # 1. The guest helper: the release's own, kept byte for byte in ./guest-helper. The virtual Mac's Screen Recording
@@ -84,6 +85,8 @@ cp LICENSE "$NEW/Contents/Resources/Licenses/Sparehost and terminal-mac.txt"
 cp "$SPARKLE/LICENSE" "$NEW/Contents/Resources/Licenses/Sparkle.txt"
 # Help > Sparehost Help opens this; package.sh puts the same text next to the app in the disk image.
 sed "s/__VERSION__/$SPAREHOST/" "resources/Read Me.txt" > "$NEW/Contents/Resources/Read Me.txt"
+# The few short lines shown once after an update (release-notes/VERSION-short.md); the full notes are on the release page.
+if [ -f "release-notes/$SPAREHOST-short.md" ]; then cp "release-notes/$SPAREHOST-short.md" "$NEW/Contents/Resources/Whats New.txt"; fi
 # The icon: drawn by scripts/make-icon.swift into resources/icon/ (macOS 26's own tile outline, so
 # macOS shows it full size instead of in a grey frame).
 ICONS="$HERE/resources/icon/Sparehost.iconset"

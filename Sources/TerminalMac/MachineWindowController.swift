@@ -335,7 +335,14 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         guard let sync = runtime.clipboard else { return nil }
         let exchange = runtime.exchange
         return ClipboardToggle(isOn: { sync.on }, set: { sync.setOn($0) }, guestThere: { sync.otherSideThere },
-                               openGuest: { done in Task { @MainActor in done(await Companion.open(exchange) == .running) } })
+                               // Opens Sparehost Companion, or waits for an older one to update itself (build 7: the direct line).
+                               openGuest: { done in Task { @MainActor in
+                                   switch await GuestSwitches.ready(exchange, note: { _ in }) {
+                                   case .ready: done(.running)
+                                   case .loginScreen: done(.loginScreen)
+                                   case .failed: done(.failed)
+                                   }
+                               } })
     }
 
     // MARK: Start, close

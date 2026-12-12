@@ -65,7 +65,11 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         }
         restoreWindows()
         Updates.shared.start()
-        if let updated = Updates.justUpdated() { tellLater = tellLater.map { ($0.0, $0.1 + "\n\n" + updated.0 + ". " + updated.1) } ?? updated }
+        var link: (title: String, url: URL)?
+        if let updated = Updates.justUpdated() {
+            link = updated.link
+            tellLater = tellLater.map { ($0.0, $0.1 + "\n\n" + updated.title + ":\n" + updated.text) } ?? (updated.title, updated.text)
+        }
         if let said = SparehostCommand.atStart() {
             if let (title, text) = tellLater { tellLater = (title, text + "\n\n" + said) }
             else { tellLater = ("The sparehost command is ready", said) }
@@ -73,7 +77,12 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         if let (title, text) = tellLater {
             tellLater = nil
             let alert = NSAlert(); alert.messageText = title; alert.informativeText = text
-            NSApp.activate(ignoringOtherApps: true); alert.runModal()
+            if let link { alert.accessoryView = LinkButton(link.title, url: link.url) }
+            // A sheet on a window, never a modal box: a modal box stops the app's main loop, so `sparehost start` and
+            // every other command waited until someone clicked OK (2026-12-11, the test copy).
+            func mainWindow() -> NSWindow? { NSApp.windows.first { $0.isVisible && $0.canBecomeMain } }
+            if mainWindow() == nil { showSomeWindow() }
+            if let window = mainWindow() { alert.beginSheetModal(for: window) }
         }
     }
     private var tellLater: (String, String)?

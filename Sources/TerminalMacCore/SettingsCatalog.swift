@@ -1,0 +1,77 @@
+import Foundation
+
+/// Every switch in Sparehost ▸ Settings, by the name `sparehost settings` and `sparehost set` use (1.0.2), so an agent
+/// can read and change them all without Sparehost's windows: General, Updates and each virtual Mac's own.
+public struct SettingInfo: Equatable {
+    public enum Scope: Equatable { case app, machine }
+    public enum Kind: Equatable {
+        /// Kept by Sparehost in its settings (vm.<name>.<key> for a virtual Mac's).
+        case pref(key: String, fallback: Bool)
+        /// The updater's own setting (Sparkle), in the same settings domain; its default comes from Info.plist.
+        case updater(key: String)
+        /// Changed inside the virtual Mac by Sparehost Companion: it must be running.
+        case guest
+        /// Sharp (2x) or standard (1x) screen: only while the virtual Mac is off.
+        case screen
+    }
+    public let name: String
+    public let scope: Scope
+    public let title: String
+    public let kind: Kind
+    /// What `set` takes: on/off for switches, sharp/standard for the screen.
+    public var values: [String] { kind == .screen ? ["sharp", "standard"] : ["on", "off"] }
+}
+
+public enum SettingsCatalog {
+    public static let all: [SettingInfo] = [
+        SettingInfo(name: "toolbar-in-full-screen", scope: .app, title: "Keep toolbar in full screen", kind: .pref(key: "fullScreenBar", fallback: true)),
+        SettingInfo(name: "ask-before-closing-tab", scope: .app, title: "Ask before closing a tab", kind: .pref(key: "askBeforeShutDown", fallback: true)),
+        SettingInfo(name: "check-updates", scope: .app, title: "Check for updates automatically", kind: .updater(key: "SUEnableAutomaticChecks")),
+        SettingInfo(name: "install-updates", scope: .app, title: "Install updates automatically", kind: .updater(key: "SUAutomaticallyUpdate")),
+        SettingInfo(name: "clipboard", scope: .machine, title: "Sync clipboard", kind: .pref(key: "syncClipboard", fallback: false)),
+        SettingInfo(name: "passwordless", scope: .machine, title: "Make it passwordless", kind: .guest),
+        SettingInfo(name: "unlocked", scope: .machine, title: "Keep it unlocked", kind: .guest),
+        SettingInfo(name: "awake", scope: .machine, title: "Keep it awake", kind: .guest),
+        SettingInfo(name: "resize-with-window", scope: .machine, title: "Resize with window", kind: .pref(key: "followWindow", fallback: true)),
+        SettingInfo(name: "screen", scope: .machine, title: "Screen", kind: .screen),
+    ]
+
+    public static func named(_ name: String, scope: SettingInfo.Scope) throws -> SettingInfo {
+        if let found = all.first(where: { $0.name == name.lowercased() && $0.scope == scope }) { return found }
+        let names = all.filter { $0.scope == scope }.map(\.name).joined(separator: ", ")
+        throw Failure(scope == .app ? "Unknown Sparehost setting '\(name)'. Settings: \(names)"
+                                    : "Unknown virtual Mac setting '\(name)'. Settings: \(names)")
+    }
+
+    /// on/off (also true/false, yes/no, 1/0) for a switch; sharp/standard for the screen. Returns the canonical value.
+    public static func value(_ raw: String, for setting: SettingInfo) throws -> String {
+        let word = raw.lowercased()
+        if setting.kind == .screen {
+            switch word {
+            case "sharp", "retina", "2x", "hidpi": return "sharp"
+            case "standard", "1x": return "standard"
+            default: throw Failure("\(setting.name) takes sharp or standard")
+            }
+        }
+        switch word {
+        case "on", "true", "yes", "1": return "on"
+        case "off", "false", "no", "0": return "off"
+        default: throw Failure("\(setting.name) takes on or off")
+        }
+    }
+
+    /// `sparehost set KEY VALUE` (a Sparehost setting) or `sparehost set NAME KEY VALUE` (a virtual Mac's).
+    public static func parseSet(_ positionals: [String]) throws -> (machine: String?, setting: SettingInfo, value: String) {
+        switch positionals.count {
+        case 2:
+            let setting = try named(positionals[0], scope: .app)
+            return (nil, setting, try value(positionals[1], for: setting))
+        case 3:
+            try validateName(positionals[0])
+            let setting = try named(positionals[1], scope: .machine)
+            return (positionals[0], setting, try value(positionals[2], for: setting))
+        default:
+            throw Failure("Usage: sparehost set NAME SETTING on|off (a virtual Mac's) or sparehost set SETTING on|off (Sparehost's). sparehost settings lists them.")
+        }
+    }
+}

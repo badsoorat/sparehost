@@ -24,6 +24,7 @@ MODE="${2:-prepare}"
 OUT="$HERE/dist.noindex/release-$VERSION"
 NOTES="$HERE/release-notes/$VERSION.md"
 [ -f "$NOTES" ] || { echo "Write the release notes first: release-notes/$VERSION.md (lines starting \"- \")." >&2; exit 1; }
+[ -f "$HERE/release-notes/$VERSION-short.md" ] || { echo "Write the short list too: release-notes/$VERSION-short.md (a few lines starting \"- \", shown in the app after the update)." >&2; exit 1; }
 
 if [ "$MODE" = --publish ]; then
   for f in "Sparehost-$VERSION.dmg" "Sparehost-$VERSION.dmg.sha256" "Sparehost-$VERSION.zip" appcast.xml; do

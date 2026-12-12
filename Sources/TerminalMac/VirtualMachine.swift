@@ -40,6 +40,8 @@ enum VirtualMachines {
         let filesystem = VZVirtioFileSystemDeviceConfiguration(tag: VZVirtioFileSystemDeviceConfiguration.macOSGuestAutomountTag)
         filesystem.share = VZMultipleDirectoryShare(directories: shares)
         config.directorySharingDevices = [filesystem]
+        // Sync clipboard's direct line (1.0.2): joins this Mac's Sparehost and this virtual Mac only (ClipboardSync).
+        config.socketDevices = [VZVirtioSocketDeviceConfiguration()]
         try config.validate()
         return config
     }
@@ -109,7 +111,7 @@ enum VirtualMachines {
 // MachineWindowController (one or two tabs), and a stop is reported to MachineLibrary (`onStop`), which shows Start in
 // the tab, or ends the process when it runs a single virtual Mac for the command line (`sparehost start`).
 @MainActor
-final class MachineRuntime: NSObject, VZVirtualMachineDelegate {
+final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketListenerDelegate {
     let vm: VZVirtualMachine
     let machine: Machine
     var name: String { machine.name }
@@ -152,6 +154,7 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate {
     /// The virtual Mac's screen. Made once and kept: when a tab moves to another window, this view moves with it,
     /// still running.
     lazy var view: VZVirtualMachineView = {
+        viewMade = true
         let view = VZVirtualMachineView(frame: NSRect(x: 0, y: 0, width: machine.width, height: machine.height))
         view.virtualMachine = vm
         view.capturesSystemKeys = true
@@ -175,17 +178,54 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate {
             }
         }
     }
-    /// Sync clipboard: leftovers from a run that ended without cleaning up are deleted first; then the toggle's last
-    /// setting for this virtual Mac (off until it is turned on) is applied.
+    /// Sync clipboard: listens for Sparehost Companion on this virtual Mac's socket device (the direct line), deletes
+    /// what 1.0.1's folder sync may have left, then applies the toggle's last setting (off until it is turned on).
     func startClipboard() {
         guard clipboard == nil else { return }
-        do {
-            let sync = try ClipboardSync(side: .host, folder: exchange.appendingPathComponent(ClipboardSync.folderName), log: { [log] in log($0) })
-            sync.clear()
-            sync.clearOnExit()
-            clipboard = sync
-            if SparehostPrefs.bool(vm: machine.name, "syncClipboard", default: false) { sync.setOn(true) }
-        } catch { log("clipboard: \(error.localizedDescription)") }
+        let sync = ClipboardSync(side: .host, legacyFolder: exchange.appendingPathComponent(ClipboardSync.folderName),
+                                 log: { [log] in log($0) })
+        clipboard = sync
+        if let device = vm.socketDevices.first as? VZVirtioSocketDevice {
+            let listener = VZVirtioSocketListener()
+            listener.delegate = self
+            device.setSocketListener(listener, forPort: ClipboardSync.port)
+            socketListener = listener
+        } else {
+            log("clipboard: this virtual Mac started without Sparehost's direct line; restart it once to sync the clipboard")
+        }
+        sync.run()
+        if SparehostPrefs.bool(vm: machine.name, "syncClipboard", default: false) { sync.setOn(true) }
+    }
+    private var socketListener: VZVirtioSocketListener?
+
+    /// Sparehost Companion connecting from inside (on the virtual Mac's queue, which is the main queue here).
+    nonisolated func listener(_ listener: VZVirtioSocketListener, shouldAcceptNewConnection connection: VZVirtioSocketConnection,
+                              from socketDevice: VZVirtioSocketDevice) -> Bool {
+        MainActor.assumeIsolated {
+            guard let clipboard else { return false }
+            clipboard.attach(fd: connection.fileDescriptor, close: { connection.close() })
+            return true
+        }
+    }
+
+    /// Whether `view` has been made (a `sparehost start` process without a window never makes it).
+    private(set) var viewMade = false
+    /// Where its screen view is now, for ScreenshotRule: in a window on screen, in one that isn't, or in none.
+    var screen: ScreenshotRule.Screen {
+        guard viewMade, let window = view.window, view.superview != nil else { return .noWindow }
+        // Every check counts: a window opened on another Space (an agent's `start --window` while the user is in a
+        // full-screen app) still says occlusionState .visible until it has been on screen once, and a screenshot then
+        // stops the virtual Mac (2026-12-11, the test copy). The window server's own "on screen" is the last word.
+        let onScreen = window.isVisible && !window.isMiniaturized && !NSApp.isHidden && window.isOnActiveSpace
+            && window.occlusionState.contains(.visible) && Self.windowServerShows(window.windowNumber)
+        return onScreen ? .showing : .notShowing
+    }
+
+    /// The window server's answer: is this window on the screen now?
+    static func windowServerShows(_ number: Int) -> Bool {
+        guard number > 0, let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(number)) as? [[String: Any]],
+              let window = info.first else { return false }
+        return window[kCGWindowIsOnscreen as String] as? Bool == true
     }
 
     /// Screenshots and input with Apple's own calls (GuestDrive). Made on first use, while the virtual Mac runs.
@@ -220,6 +260,10 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate {
             case "show": onShow?()
             case "hide": onHide?()
             case "drive": values = try await GuestDrive.run(request, on: self)
+            case "set":
+                // `sparehost set` for a virtual Mac running in its own `sparehost start` process (SettingsCommands.swift).
+                let setting = try SettingsCatalog.named(request.arguments["setting"] ?? "", scope: .machine)
+                try SettingsApply.apply(setting, machine: machine.name, value: request.arguments["value"] ?? "", store: MachineLibrary.shared.store)
             case "pause": try await vm.pause()
             case "resume": try await vm.resume()
             case "stop":
@@ -261,7 +305,8 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate {
         stopping = false
         stopDeadline = nil
         loop?.cancel(); loop = nil
-        if let clipboard { clipboard.setOn(false); clipboard.clear() }
+        if let clipboard { clipboard.setOn(false); clipboard.stop() }
+        socketListener = nil        // goes with the stopped virtual Mac's socket device
         direct = nil
         clipboard = nil
         if lock >= 0 { close(lock); lock = -1 }

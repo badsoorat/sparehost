@@ -325,7 +325,8 @@ final class MachineLibrary {
         return true
     }
 
-    /// Requests from `sparehost start` and from a second copy of the app: open (name, start, show) and activate.
+    /// Requests from `sparehost start` and from a second copy of the app: open (name, start, show) and activate; from
+    /// `sparehost set`, `updates --check` and `installers delete` (1.0.2): set, refresh-settings, check-updates, delete-installer.
     func listen() {
         guard let box = try? Mailbox(Self.appControlURL(store.root), create: true) else { stderr("app-control: cannot open the mailbox"); return }
         appControl = Task { @MainActor [weak self] in
@@ -354,6 +355,26 @@ final class MachineLibrary {
                 SparehostApp.shared.open(name, start: false, show: request.arguments["show"] == "true")
                 if start, runtimes[name] == nil, !elsewhere.contains(name) { try await self.start(name) }
                 try box.respond(Reply(id: request.id, values: ["name": name, "state": runtimes[name]?.stateName ?? (elsewhere.contains(name) ? "running" : "stopped"), "pid": String(getpid())]))
+            case "set":
+                // `sparehost set` while the app is open: the app changes it, so it shows at once (SettingsCommands.swift).
+                let name = request.arguments["name"]
+                let setting = try SettingsCatalog.named(request.arguments["setting"] ?? "", scope: name == nil ? .app : .machine)
+                try SettingsApply.apply(setting, machine: name, value: request.arguments["value"] ?? "", store: store)
+                try box.respond(Reply(id: request.id, values: ["value": request.arguments["value"] ?? ""]))
+            case "refresh-settings":
+                post(request.arguments["name"])
+                try box.respond(Reply(id: request.id))
+            case "check-updates":
+                guard Updates.shared.updater != nil else { throw Failure("Updates are off in this copy of Sparehost") }
+                Updates.shared.checkForUpdates(nil)
+                try box.respond(Reply(id: request.id, values: ["checking": "true"]))
+            case "delete-installer":
+                guard installing.isEmpty else { throw Failure("A virtual Mac is being set up; delete installers once it's done.") }
+                let cache = InstallerCache(root: store.root)
+                guard let item = cache.items().first(where: { $0.build == request.arguments["build"] }) else { throw Failure("No such installer") }
+                try cache.remove(item)
+                post(nil)
+                try box.respond(Reply(id: request.id, values: ["deleted": item.build]))
             default: throw Failure("Unknown app action")
             }
         } catch { try? box.respond(Reply(id: request.id, error: error.localizedDescription)) }

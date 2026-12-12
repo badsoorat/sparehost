@@ -1,6 +1,9 @@
-// Sparehost ▸ Settings… (⌘,): one switch, "Make Sparehost passwordless", so the user never has to open a file in the
-// virtual Mac. The work happens inside the virtual Mac, in Sparehost Companion (Passwordless.swift);
-// Sparehost opens the companion there by itself the first time it is needed (Companion.open), through the guest helper.
+// Sparehost ▸ Settings… (⌘,): General, Updates, Installers, and each virtual Mac's own switches. Three of those change
+// the virtual Mac itself (Make it passwordless, Keep it unlocked, Keep it awake: GuestSwitches.swift), so the user never
+// has to open a file in it. That work happens inside the virtual Mac, in Sparehost Companion; Sparehost opens the
+// companion there by itself the first time it is needed (Companion.open), through the guest helper.
+// Every switch here also has a command (`sparehost settings`, `sparehost set`: SettingsCommands.swift), so an agent can
+// read and change them with no window.
 import AppKit
 import SwiftUI
 import TerminalMacCore
@@ -15,7 +18,7 @@ enum Companion {
     /// The companion's answer, or nil when it isn't running in the virtual Mac.
     static func state(_ exchange: URL) async -> [String: String]? {
         guard let box = box(exchange) else { return nil }
-        return try? await box.call(Request(action: "state", timeout: 2)).values
+        return try? await box.call(Request(action: "state", timeout: 5)).values   // 1.0.2 reads a few macOS settings
     }
 
     /// Whether the guest helper answers: false while the virtual Mac is starting or at its login screen.
@@ -26,14 +29,31 @@ enum Companion {
 
     enum Outcome { case running, loginScreen, failed }
 
-    /// Opens Sparehost Companion inside the virtual Mac, the way a person would, through the guest helper: Spotlight,
+    /// Opens Sparehost Companion inside the virtual Mac, the way a person would, with Sparehost's own keyboard: Spotlight,
     /// Terminal, a new window (so nothing is typed into a program already running there), one `open` command, then the
     /// window closes itself. Nothing secret is typed. Then waits for the companion to answer.
-    static func open(_ exchange: URL) async -> Outcome {
+    @MainActor private static var opening: Set<String> = []
+
+    @MainActor static func open(_ exchange: URL) async -> Outcome {
         if await state(exchange) != nil { return .running }
-        guard await helperAnswers(exchange), let helper = try? Mailbox(exchange) else { return .loginScreen }
+        // One at a time per virtual Mac: the window's switch and a command can both ask at once, and two sets of keys
+        // typed together would garble the command. A second caller waits for the first one's result.
+        let key = exchange.path
+        if opening.contains(key) {
+            for _ in 0..<90 where opening.contains(key) { try? await Task.sleep(nanoseconds: 500_000_000) }
+            return await state(exchange) != nil ? .running : .failed
+        }
+        opening.insert(key)
+        defer { opening.remove(key) }
+        // The guest helper runs only in a logged-in desktop, so its answer is the sign that it's safe to type: at the
+        // login screen the keys would go into the password field (and lock the account after a few tries).
+        guard await helperAnswers(exchange) else { return .loginScreen }
+        // The keys go in with Sparehost's own keyboard (GuestActions: host-control, "drive"), which needs no permission
+        // inside the virtual Mac; the helper types them only if that can't (its typing needs Accessibility there).
+        let machineDirectory = exchange.deletingLastPathComponent()
+        let name = machineDirectory.lastPathComponent
         func send(_ action: String, _ arguments: [String: String], pause: Double) async throws {
-            _ = try await helper.call(Request(action: action, arguments: arguments, timeout: 5))
+            _ = try await GuestActions.call(Request(action: action, arguments: arguments, timeout: 5), directory: machineDirectory, name: name)
             try await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
         }
         let app = "\(CompanionLink.guestTools)/\(CompanionLink.appName)"
@@ -79,9 +99,14 @@ final class MachineSettingsModel: ObservableObject {
     @Published var memory = ""
     @Published var cores = ""
     @Published var disk = ""
-    @Published var passwordless = false
-    @Published var passwordlessNote = ""
-    @Published var passwordlessWorking = false
+    /// The three switches Sparehost Companion changes inside the virtual Mac (GuestSwitches), as it last said.
+    @Published var guest = GuestSwitches.State()
+    /// nil: it isn't running, or its companion can't be asked yet (guestNote says why).
+    @Published var guestKnown = false
+    @Published var guestNote = ""
+    /// The switch being changed, and what happened last (one line per step), under that switch.
+    @Published var working: GuestSwitches.Name?
+    @Published var outcome: [GuestSwitches.Name: String] = [:]
     weak var window: NSWindow?
     private var library: MachineLibrary { .shared }
 
@@ -98,7 +123,7 @@ final class MachineSettingsModel: ObservableObject {
         memory = "\(machine.memoryGiB) GB"
         cores = "\(machine.cpu)"
         disk = "Up to \(machine.diskGiB) GB"
-        if !passwordlessWorking { checkPasswordless() }
+        if working == nil { checkGuest() }
     }
 
     func setSyncClipboard(_ on: Bool) {
@@ -123,70 +148,93 @@ final class MachineSettingsModel: ObservableObject {
         sharp = on
     }
 
-    /// The switch shows what the virtual Mac really is: its companion is asked.
-    func checkPasswordless() {
+    /// The switches show what the virtual Mac really is: its companion is asked.
+    func checkGuest() {
         guard let runtime = library.runtimes[name] else {
-            passwordlessNote = "Start “\(title)” to change this."
+            guestKnown = false
+            guestNote = "Start “\(title)” to change these."
             return
         }
         Task { @MainActor in
-            if let state = await Companion.state(runtime.exchange) {
-                passwordless = state["passwordless"] == "true"
-                passwordlessNote = passwordless ? "On. It logs in by itself and doesn't ask for its password." : "Off. It asks for its password as macOS does."
+            if let state = await GuestSwitches.state(runtime.exchange) {
+                guest = state
+                guestKnown = true
+                guestNote = ""
             } else if await Companion.helperAnswers(runtime.exchange) {
-                passwordless = false
-                passwordlessNote = "Off. Turning it on also opens Sparehost Companion inside it, once."
+                guestKnown = false
+                guestNote = "Turning one on also opens Sparehost Companion inside it, once."
             } else {
-                passwordless = false
-                passwordlessNote = "It's at its login screen or still starting. Log in there once; after that this can keep it from asking again."
+                guestKnown = false
+                guestNote = "It's at its login screen or still starting. Log in there once; after that these can change it."
             }
         }
     }
 
-    /// Make it passwordless. The work
-    /// happens inside the virtual Mac, in Sparehost Companion (Passwordless.swift).
-    func setPasswordless(_ turnOn: Bool) {
-        guard let runtime = library.runtimes[name], !passwordlessWorking else { return }
+    /// What a switch says under its title.
+    func note(_ switchName: GuestSwitches.Name) -> String {
+        if working == switchName, let text = outcome[switchName] { return text }
+        if let text = outcome[switchName] { return text }
+        if !guestKnown, !guestNote.isEmpty { return guestNote }
+        return (guestKnown && guest.isOn(switchName) ? "On. " : "") + GuestSwitches.detail(switchName, guestKnown ? guest : nil)
+    }
+
+    /// Keep it unlocked is only for a virtual Mac that has a password.
+    func canChange(_ switchName: GuestSwitches.Name) -> Bool {
+        guard isOn, working == nil else { return false }
+        if switchName == .unlocked, guestKnown, !guest.hasPassword { return false }
+        return true
+    }
+
+    /// Turns one of the three on or off. The work happens inside the virtual Mac, in Sparehost Companion; a password is
+    /// asked only when it has one (and a new one when passwordless turns off).
+    func set(_ switchName: GuestSwitches.Name, _ turnOn: Bool) {
+        guard let runtime = library.runtimes[name], working == nil else { return }
         let exchange = runtime.exchange
-        passwordlessWorking = true
+        working = switchName
+        outcome[switchName] = "Checking the virtual Mac…"
         Task { @MainActor in
-            defer { passwordlessWorking = false }
-            passwordlessNote = "Checking the virtual Mac…"
-            if await Companion.state(exchange) == nil {
-                passwordlessNote = "Opening Sparehost Companion inside it… (a Terminal window opens and closes there)"
-                switch await Companion.open(exchange) {
-                case .running: break
-                case .loginScreen: passwordlessNote = "It's at its login screen or still starting. Log in there once, then turn this on."; return
-                case .failed: passwordlessNote = "Sparehost couldn't open its companion there. \(Companion.byHand) Then turn this on again."; return
-                }
+            defer { working = nil }
+            let state: GuestSwitches.State
+            switch await GuestSwitches.ready(exchange, note: { self.outcome[switchName] = $0 }) {
+            case .ready(let ready): state = ready
+            case .loginScreen: outcome[switchName] = "It's at its login screen or still starting. Log in there once, then turn this on."; return
+            case .failed(let why): outcome[switchName] = why + " Then try again."; return
             }
-            passwordlessNote = turnOn ? "Type its password to make it passwordless." : "Type its password to bring it back."
-            guard let password = await askPassword(turnOn: turnOn) else { checkPasswordless(); return }
-            passwordlessNote = turnOn ? "Making it passwordless…" : "Turning passwordless off…"
+            guest = state; guestKnown = true
             do {
-                guard let box = Companion.box(exchange) else { throw Failure("The shared folder is missing") }
-                let reply = try await box.call(Request(action: "passwordless", arguments: ["on": String(turnOn), "password": password], timeout: 120))
-                passwordless = reply.values["passwordless"] == "true"
-                let steps = (reply.values["steps"] ?? "").split(separator: "\n").map { line -> String in
-                    let parts = line.split(separator: "|", maxSplits: 1).map(String.init)
-                    return (parts.first == "OK" ? "✓ " : "! ") + (parts.last ?? "")
+                let needs = try GuestSwitches.needs(switchName, on: turnOn, state)
+                var password = ""
+                if needs.current {
+                    outcome[switchName] = "Type its password."
+                    guard let typed = await askPassword(switchName, turnOn: turnOn) else { outcome[switchName] = nil; checkGuest(); return }
+                    password = typed
                 }
-                passwordlessNote = ([passwordless ? "On." : "Off."] + steps).joined(separator: "\n")
-                runtime.log("settings: passwordless \(passwordless ? "on" : "off") (\(steps.filter { $0.hasPrefix("!") }.count) to look at)")
+                var newPassword = ""
+                if needs.new {
+                    outcome[switchName] = "Choose its new password."
+                    guard let typed = await askNewPassword() else { outcome[switchName] = nil; checkGuest(); return }
+                    newPassword = typed
+                }
+                outcome[switchName] = "Changing it inside the virtual Mac…"
+                let (after, steps) = try await GuestSwitches.change(switchName, on: turnOn, exchange: exchange, password: password, newPassword: newPassword)
+                guest = after
+                outcome[switchName] = ([after.isOn(switchName) ? "On." : "Off."] + steps).joined(separator: "\n")
+                runtime.log("settings: \(switchName.rawValue) \(after.isOn(switchName) ? "on" : "off") (\(steps.filter { $0.hasPrefix("!") }.count) to look at)")
             } catch {
-                passwordlessNote = "Not changed: \(error.localizedDescription)"
-                runtime.log("settings: passwordless not changed: \(error.localizedDescription)")
+                outcome[switchName] = "Not changed: \(error.localizedDescription)"
+                runtime.log("settings: \(switchName.rawValue) not changed: \(error.localizedDescription)")
             }
         }
     }
 
-    /// macOS's own sheet with a password field. The password goes to the companion once and is not kept.
-    private func askPassword(turnOn: Bool) async -> String? {
+    /// macOS's own sheet with a password field. The password goes to the companion once and is not kept. A blank one
+    /// is allowed (it may have none).
+    private func askPassword(_ switchName: GuestSwitches.Name, turnOn: Bool) async -> String? {
         guard let window else { return nil }
         let alert = NSAlert()
-        alert.messageText = turnOn ? "Make “\(title)” passwordless" : "Turn passwordless off for “\(title)”"
+        alert.messageText = "\(GuestSwitches.title(switchName)): “\(title)”"
         alert.informativeText = "Type the virtual Mac's password. Sparehost uses it once to make the change and doesn't keep it."
-        alert.addButton(withTitle: turnOn ? "Make Passwordless" : "Turn Off")
+        alert.addButton(withTitle: turnOn ? "Turn On" : "Turn Off")
         alert.addButton(withTitle: "Cancel")
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 22))
         field.placeholderString = "Password"
@@ -194,9 +242,39 @@ final class MachineSettingsModel: ObservableObject {
         alert.window.initialFirstResponder = field
         return await withCheckedContinuation { done in
             alert.beginSheetModal(for: window) { response in
-                let text = field.stringValue
-                done.resume(returning: response == .alertFirstButtonReturn && !text.isEmpty ? text : nil)
+                done.resume(returning: response == .alertFirstButtonReturn ? field.stringValue : nil)
             }
+        }
+    }
+
+    /// Passwordless off gives it a password again: typed twice, not blank.
+    private func askNewPassword() async -> String? {
+        guard let window else { return nil }
+        var problem = ""
+        while true {
+            let alert = NSAlert()
+            alert.messageText = "A new password for “\(title)”"
+            alert.informativeText = (problem.isEmpty ? "" : problem + "\n\n") + "Turning passwordless off gives the virtual Mac this password, its login keychain's too. Sparehost doesn't keep it."
+            alert.addButton(withTitle: "Turn Off")
+            alert.addButton(withTitle: "Cancel")
+            let first = NSSecureTextField(frame: NSRect(x: 0, y: 30, width: 260, height: 22))
+            first.placeholderString = "New password"
+            let second = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 22))
+            second.placeholderString = "Again"
+            let stack = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 52))
+            stack.addSubview(first); stack.addSubview(second)
+            first.nextKeyView = second
+            alert.accessoryView = stack
+            alert.window.initialFirstResponder = first
+            let typed: (String, String)? = await withCheckedContinuation { done in
+                alert.beginSheetModal(for: window) { response in
+                    done.resume(returning: response == .alertFirstButtonReturn ? (first.stringValue, second.stringValue) : nil)
+                }
+            }
+            guard let typed else { return nil }
+            if typed.0.isEmpty { problem = "The new password can't be blank."; continue }
+            if typed.0 != typed.1 { problem = "The two didn't match."; continue }
+            return typed.0
         }
     }
 }
@@ -210,11 +288,13 @@ struct MachinePane: View {
                     Text("Sync clipboard")
                     Text("Copy on this Mac or the virtual Mac, paste on the other.")
                 }
-                Toggle(isOn: Binding(get: { model.passwordless }, set: { model.setPasswordless($0) })) {
-                    Text("Make it passwordless")
-                    Text(model.passwordlessNote.isEmpty ? "Logs in by itself and never asks for its password." : model.passwordlessNote)
+                ForEach(GuestSwitches.Name.allCases, id: \.self) { switchName in
+                    Toggle(isOn: Binding(get: { model.guest.isOn(switchName) }, set: { model.set(switchName, $0) })) {
+                        Text(GuestSwitches.title(switchName))
+                        Text(model.note(switchName))
+                    }
+                    .disabled(!model.canChange(switchName))
                 }
-                .disabled(!model.isOn || model.passwordlessWorking)
                 Toggle(isOn: Binding(get: { model.follow }, set: { model.setFollow($0) })) {
                     Text("Resize with window")
                     Text(model.sharp ? "The virtual Mac's screen follows the window's size." : "Needs the sharp screen below.")
@@ -298,6 +378,11 @@ final class GeneralSettingsModel: ObservableObject {
             if let window { failed.beginSheetModal(for: window) } else { failed.runModal() }
         }
         command = SparehostCommand.status
+    }
+    func reloadSwitches() {
+        keepBar = SparehostPrefs.bool(vm: nil, "fullScreenBar", default: true)
+        askBeforeShutDown = SparehostPrefs.bool(vm: nil, "askBeforeShutDown", default: true)
+        reloadUpdates()
     }
     func setKeepBar(_ on: Bool) { SparehostPrefs.defaults.set(on, forKey: "fullScreenBar"); keepBar = on }
     func setAsk(_ on: Bool) { SparehostPrefs.set(on, vm: nil, "askBeforeShutDown"); askBeforeShutDown = on }
@@ -479,6 +564,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     /// One tab per virtual Mac, named as its tab is.
     private func rebuild() {
         general.reloadInstallers()   // a setup that finishes deletes or keeps its installer
+        general.reloadSwitches()     // `sparehost set` may have changed one (SettingsCommands.swift)
         let now = MachineLibrary.shared.machines.map(\.name)
         if now != names {
             let selected = tabs.selectedTabViewItemIndex
