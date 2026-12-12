@@ -44,12 +44,11 @@ Every switch in Sparehost ▸ Settings has a command, so you can read and change
 
 ```bash
 sparehost settings                        # Sparehost's own, and the VM names
-sparehost settings NAME                   # one VM's: clipboard, passwordless, unlocked, awake, resize-with-window, screen…
+sparehost settings NAME                   # one VM's: clipboard, passwordless, unlocked, awake, screen…
 sparehost set NAME clipboard on|off       # Sync clipboard
 sparehost set NAME passwordless on|off    # removes the VM's macOS password (off: a new one)
 sparehost set NAME unlocked on|off        # no password after sleep; only for a VM that has a password
 sparehost set NAME awake on|off           # no sleep, display stays on, no screen saver
-sparehost set NAME resize-with-window on|off
 sparehost set NAME screen sharp|standard  # only while the VM is off
 sparehost set toolbar-in-full-screen on|off
 sparehost set ask-before-closing-tab on|off

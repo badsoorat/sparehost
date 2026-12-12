@@ -18,9 +18,10 @@ mkdir -p "$DIST"
 SHORT=0.2.0    # terminal-mac's version this copy began from. Keep it: the guest helper compares CFBundleVersion
 BUILD=6        # with its shared copy inside the VM, and our helper is the release's own 0.2.0 (6).
 SPAREHOST="${VERSION:-1.0.0}"     # the app's own version (release.sh passes VERSION). 1.0.0 = the first public one.
-[[ "$SPAREHOST" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || { echo "VERSION must look like 1.2.3, not $SPAREHOST." >&2; exit 1; }
+[[ "$SPAREHOST" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)(\.([0-9]+))?$ ]] || { echo "VERSION must look like 1.2.3 (or 1.2.3.4 for a fix), not $SPAREHOST." >&2; exit 1; }
 # The build number, which is what the updater (Sparkle) compares: 1.2.3 → 10203, so a higher version is always newer.
-APP_BUILD="${BUILD_NUMBER:-$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))}"
+# A fix release 1.2.3.4 → 10203.4: Sparkle compares it part by part, so it is newer than 1.2.3 and older than 1.2.4.
+APP_BUILD="${BUILD_NUMBER:-$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))${BASH_REMATCH[5]:+.$(( 10#${BASH_REMATCH[5]} ))}}"
 SIGN_IDENTITY="${SIGN_IDENTITY:-Sparehost Code Signing}"   # scripts/create-signing-identity.sh makes it; "-" = ad hoc
 CLIP_BUILD=7   # Sparehost Companion's build: raise it when ClipboardSync or SparehostCompanion change, so the copy inside
                # the VM updates itself from the shared folder. 5 = the first public one; 7 = 1.0.2 (Keep it awake,

@@ -32,7 +32,6 @@ public enum SettingsCatalog {
         SettingInfo(name: "passwordless", scope: .machine, title: "Make it passwordless", kind: .guest),
         SettingInfo(name: "unlocked", scope: .machine, title: "Keep it unlocked", kind: .guest),
         SettingInfo(name: "awake", scope: .machine, title: "Keep it awake", kind: .guest),
-        SettingInfo(name: "resize-with-window", scope: .machine, title: "Resize with window", kind: .pref(key: "followWindow", fallback: true)),
         SettingInfo(name: "screen", scope: .machine, title: "Screen", kind: .screen),
     ]
 

@@ -20,11 +20,10 @@
 // window and this Mac. So the compact look is a real toolbar row (Apple's compact style), and in full screen macOS
 // is told not to hide it, like Safari's "Always Show Toolbar in Full Screen". Over the bar the Mac's own pointer
 // shows, so pushing up through it brings the Mac's menu bar. Off: defaults write io.github.badsoorat.sparehost
-// fullScreenBar -bool false (applies at the next full screen).
+// fullScreenBar -bool false, or Settings ▸ General (since 1.0.2.1 a change shows at once, in full screen too).
 // The screen is sharp and resizes with the window. Sharp is terminal-mac's own 2x screen (sparehost display NAME
 // --hidpi, VM stopped). Resizing is Apple's: the VM view resizes the virtual Mac's screen to the window. It runs only
-// on a 2x VM, where the virtual Mac picks Retina sizes. A lock for recordings, live, no restart:
-//   defaults write io.github.badsoorat.sparehost followWindow -bool false   (true follows again)
+// on a 2x VM, where the virtual Mac picks Retina sizes. Always on since 1.0.2.1 (its switch is gone).
 // Each press and each change is logged to the VM's runtime.log as "toolbar: …".
 //
 // v3. The toolbar follows the macOS design system, modelled on the Screen Sharing app's toolbar. The default look
@@ -132,9 +131,12 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     private var keyToolbarItems: [NSToolbarItem] = []
     private var clipboardOnSince: Date?
     private var setupShown = false
-    /// The virtual Mac was at its login screen when Sparehost last tried to open Sparehost Companion.
-    private var waitingForLogin = false
-    /// The front tab's virtual Mac: its own Sync clipboard and Resize with Window settings (vm.<name>.…).
+    /// Why Sparehost Companion couldn't be opened at the last try (locked or not logged in, or its screen not seen); nil
+    /// when nothing is waited for.
+    private var waitingFor: Companion.Outcome?
+    /// Tries stopped because another app came to the front (Companion.open); after 3 it says how to open it by hand.
+    private var interruptedTries = 0
+    /// The front tab's virtual Mac: its own Sync clipboard setting (vm.<name>.…).
     private(set) var vmName: String?
     /// false when a window owns the toolbar and asks this for its items.
     private let ownsToolbar: Bool
@@ -189,21 +191,54 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
         return options
     }
 
+    /// Makes the setting show in a window already in full screen (1.0.2.1). macOS asks fullScreenOptions only as a
+    /// window enters full screen, and then detaches its toolbar for good ("hides/shows on rollover", in Apple's
+    /// header): setting the app's presentation options afterwards does nothing (tried on 2026-12-12, macOS kept the old
+    /// ones). So when the setting differs from what the full-screen window in front got, the window leaves full screen
+    /// and enters it again by itself, which takes about two seconds. Called when the setting changes (Settings,
+    /// `sparehost set`: `changed`) and when a full-screen window comes back to the front after a change made elsewhere.
+    private static var reentering = false
+    /// The setting the last re-entry was for: if macOS still didn't take it, coming back to the window doesn't try again.
+    private static var reenteredFor: Bool?
+
+    static func applyFullScreenBar(changed: Bool = false) {
+        if changed { reenteredFor = nil }
+        let options = NSApp.presentationOptions
+        guard !reentering, options.contains(.fullScreen),
+              let window = MachineWindowController.all.compactMap({ $0.window }).first(where: { window in
+                  window.styleMask.contains(.fullScreen) && window.isOnActiveSpace && window.toolbar != nil
+              }) else { return }
+        let keep = toolbarPrefs.object(forKey: "fullScreenBar") == nil || toolbarPrefs.bool(forKey: "fullScreenBar")
+        guard options.contains(.autoHideToolbar) == keep, reenteredFor != keep else { return }
+        reentering = true
+        reenteredFor = keep
+        stderr("toolbar: full screen, bar \(keep ? "stays" : "hides"): leaving full screen and entering it again to show it")
+        var observer: NSObjectProtocol?
+        observer = NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { _ in
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                MainActor.assumeIsolated {
+                    reentering = false
+                    if !window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
+                }
+            }
+        }
+        window.toggleFullScreen(nil)
+    }
+
     // MARK: The virtual Mac's screen follows the window
 
-    /// On a 2x VM, Apple's VM view resizes the virtual Mac's screen to the window, live. `followWindow false` locks
-    /// the size (for recordings); the picture then scales inside the window instead.
+    /// On a 2x VM, Apple's VM view resizes the virtual Mac's screen to the window, live. Always, since 1.0.2.1: the
+    /// "Resize with window" switch is gone. A 1x VM can't (Apple resizes only Retina screens); its picture scales.
     private var following: Bool?
     private func applyFollow() {
         guard let view else { return }
-        let wanted = SparehostPrefs.bool(vm: vmName, "followWindow", default: true)
-        let follow = wanted && sharp
+        let follow = sharp
         guard follow != following else { return }
         following = follow
         view.automaticallyReconfiguresDisplay = follow
         if follow { stderr("toolbar: the virtual Mac's screen follows the window") }
         else if !sharp { stderr("toolbar: screen size fixed (1x VM; sparehost display NAME --hidpi makes it 2x and lets it follow)") }
-        else { stderr("toolbar: screen size locked (followWindow false)") }
     }
 
     /// Shows a button's hover or pressed state without a pointer: used to draw the design board.
@@ -343,10 +378,13 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     private func clipboardTip(on: Bool) -> String {
         guard on else { return "Sync clipboard: off. Click to share the clipboard with the virtual Mac." }
         if clipboard?.guestThere() == false {
-            return waitingForLogin ? "Sync clipboard: on. It starts once you log in to the virtual Mac."
-                                   : "Sync clipboard: on, waiting for Sparehost Companion in the virtual Mac"
+            switch waitingFor {
+            case .loginScreen?: return "Sync clipboard: on. It starts once the virtual Mac shows its desktop (log in there)."
+            case .unseen?: return "Sync clipboard: on. It starts when this window shows the virtual Mac's desktop."
+            default: return "Sync clipboard: on, starting Sparehost Companion in the virtual Mac"
+            }
         }
-        waitingForLogin = false
+        waitingFor = nil
         return "Sync clipboard: on. Anything you copy on either Mac can be pasted on the other."
     }
 
@@ -362,8 +400,9 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     }
 
     /// Every second: the tooltip follows the guest. If it is on and Sparehost Companion hasn't answered in 4 seconds,
-    /// Sparehost opens it in the virtual Mac by itself, so the user never opens a file in the virtual Mac. At the login
-    /// screen it says nothing and tries again every 15 seconds (the companion also opens itself at login); only if
+    /// Sparehost opens it in the virtual Mac by itself, so the user never opens a file in the virtual Mac. It types only
+    /// once it sees the logged-in desktop (Companion.open); until then (locked, not logged in, or this window not on
+    /// screen) it says nothing, looks again a few seconds later, and logs only when what it waits for changes. Only if
     /// opening fails in a logged-in desktop does it say, once, how to open it by hand.
     private func refreshClipboard() {
         guard let clipboard, let group = clipboardItem else { return }
@@ -372,16 +411,29 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
         guard on, !setupShown, let since = clipboardOnSince, Date().timeIntervalSince(since) > 4, !clipboard.guestThere(),
               let window, window.isVisible, window.attachedSheet == nil else { return }
         setupShown = true
-        stderr("toolbar: Sync clipboard is on, Sparehost Companion not running in the virtual Mac yet; opening it")
+        if waitingFor == nil { stderr("toolbar: Sync clipboard is on, Sparehost Companion not running in the virtual Mac yet; opening it") }
         clipboard.openGuest { [weak self] outcome in
             guard let self else { return }
-            if outcome == .loginScreen {
-                self.waitingForLogin = true
+            if outcome == .loginScreen || outcome == .unseen {
+                if self.waitingFor != outcome {
+                    stderr("toolbar: Sparehost Companion waits: " + (outcome == .loginScreen ? "the virtual Mac isn't at its desktop (locked, not logged in, or setup screens)"
+                                                                                               : "its screen isn't on show in this window"))
+                }
+                self.waitingFor = outcome
                 self.setupShown = false
-                if self.clipboardOnSince != nil { self.clipboardOnSince = Date().addingTimeInterval(11) }
+                if self.clipboardOnSince != nil { self.clipboardOnSince = Date() }
                 return
             }
-            guard outcome == .failed, let window = self.window, window.attachedSheet == nil else { return }
+            self.waitingFor = nil
+            if outcome == .interrupted, self.interruptedTries < 3 {
+                self.interruptedTries += 1
+                stderr("toolbar: Sparehost Companion: another app came to the front; trying again (\(self.interruptedTries) of 3)")
+                self.setupShown = false
+                if self.clipboardOnSince != nil { self.clipboardOnSince = Date().addingTimeInterval(6) }
+                return
+            }
+            if outcome == .running { self.interruptedTries = 0 }
+            guard outcome == .failed || outcome == .interrupted, let window = self.window, window.attachedSheet == nil else { return }
             let alert = NSAlert()
             alert.messageText = "Open Sparehost Companion once"
             alert.informativeText = "Sparehost couldn't open it by itself. In the virtual Mac, open Finder, choose Go ▸ Go to Folder, type /Volumes/My Shared Files/tools and open Sparehost Companion. Syncing starts as soon as it runs; Sync clipboard stays on here."

@@ -1,12 +1,13 @@
 // Sparehost ▸ Settings… (⌘,): General, Updates, Installers, and each virtual Mac's own switches. Three of those change
 // the virtual Mac itself (Make it passwordless, Keep it unlocked, Keep it awake: GuestSwitches.swift), so the user never
 // has to open a file in it. That work happens inside the virtual Mac, in Sparehost Companion; Sparehost opens the
-// companion there by itself the first time it is needed (Companion.open), through the guest helper.
+// companion there by itself the first time it is needed (Companion.open), once it sees the logged-in desktop.
 // Every switch here also has a command (`sparehost settings`, `sparehost set`: SettingsCommands.swift), so an agent can
 // read and change them with no window.
 import AppKit
 import SwiftUI
 import TerminalMacCore
+import ImageIO
 import ClipboardSync
 
 // MARK: - Sparehost Companion, seen from Sparehost
@@ -21,57 +22,200 @@ enum Companion {
         return try? await box.call(Request(action: "state", timeout: 5)).values   // 1.0.2 reads a few macOS settings
     }
 
-    /// Whether the guest helper answers: false while the virtual Mac is starting or at its login screen.
-    static func helperAnswers(_ exchange: URL) async -> Bool {
-        guard let helper = try? Mailbox(exchange) else { return false }
-        return (try? await helper.call(Request(action: "status", timeout: 3))) != nil
+    /// What Sparehost can see of the virtual Mac before it types there.
+    enum Desktop: Equatable {
+        /// A logged-in desktop: macOS's menu bar is on its screen.
+        case showing
+        /// Its screen shows no menu bar: the login or lock screen, Apple's setup screens, or a screen gone dark.
+        case notShowing
+        /// No picture of its screen: its window isn't on screen (another desktop, minimised, or no window).
+        case unseen
     }
 
-    enum Outcome { case running, loginScreen, failed }
+    /// Looks for a logged-in desktop (DesktopCheck: macOS's menu bar) in the picture of the virtual Mac's screen that
+    /// Sparehost's window already holds, the same picture as `sparehost action NAME screenshot`. The bar takes a few
+    /// seconds to appear after login, so it looks `looks` times, 1.5 seconds apart, before saying it isn't there.
+    /// With no picture it doesn't type at all (a guest helper, where one is installed, takes the picture instead).
+    static func desktop(_ machineDirectory: URL, looks: Int = 3) async -> Desktop {
+        let name = machineDirectory.lastPathComponent
+        for look in 0..<looks {
+            if look > 0 { try? await Task.sleep(nanoseconds: 1_500_000_000) }
+            let image: CGImage
+            do { image = try await picture(machineDirectory, name: name) }
+            catch {
+                // Neither the window nor a guest helper could take it. Sparehost never types into a screen it can't see.
+                return .unseen
+            }
+            if await Task.detached(operation: { DesktopCheck.showsDesktop(image) }).value { return .showing }
+        }
+        return .notShowing
+    }
+
+    /// The app in front of the virtual Mac (the menu bar's first word), or nil when its screen can't be seen.
+    static func frontApp(_ machineDirectory: URL) async -> String? {
+        guard let image = try? await picture(machineDirectory, name: machineDirectory.lastPathComponent) else { return nil }
+        return await Task.detached(operation: { DesktopCheck.frontApp(DesktopCheck.menuBarWords(image)) }).value
+    }
+
+    /// Waits, at most `seconds`, until the virtual Mac's screen has stayed still for three looks 1.5 seconds apart.
+    /// Just after login, apps that reopen take the keyboard as their windows appear, before the menu bar shows their
+    /// name (Chrome, on 2026-12-12, got the command typed into its address bar while the bar still said Terminal).
+    /// Returns true as soon as Sparehost Companion answers: once it's set to open at login, it starts by itself a few
+    /// seconds after the desktop appears, and nothing needs typing.
+    static func settle(_ machineDirectory: URL, seconds: Double = 30) async -> Bool {
+        let name = machineDirectory.lastPathComponent
+        let exchange = machineDirectory.appendingPathComponent("exchange")
+        let until = Date().addingTimeInterval(seconds)
+        var last: [UInt8]?
+        var stillLooks = 0
+        while Date() < until {
+            if await state(exchange) != nil { return true }
+            guard let image = try? await picture(machineDirectory, name: name) else { return false }
+            let now = await Task.detached(operation: { DesktopCheck.thumbnail(image) }).value
+            if let last, DesktopCheck.difference(last, now) < DesktopCheck.stillBelow { stillLooks += 1 } else { stillLooks = 0 }
+            if stillLooks >= 2 { return await state(exchange) != nil }
+            last = now
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+        }
+        stderr("companion: the screen kept changing; going ahead")
+        return await state(exchange) != nil
+    }
+
+    /// Waits up to `seconds` for Terminal to be the app in front (it takes a moment to open).
+    static func terminalInFront(_ machineDirectory: URL, seconds: Double = 6) async -> Bool {
+        let until = Date().addingTimeInterval(seconds)
+        repeat {
+            if await frontApp(machineDirectory) == "Terminal" { return true }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        } while Date() < until
+        return false
+    }
+
+    /// The virtual Mac's screen as a picture, through the same way an agent's screenshot goes (GuestActions).
+    private static func picture(_ machineDirectory: URL, name: String) async throws -> CGImage {
+        let request = Request(action: "screenshot", timeout: 10)
+        let imageName = "image-\(request.id.uuidString).png"
+        let mailbox = try Mailbox(machineDirectory.appendingPathComponent("exchange"))
+        defer { mailbox.remove(imageName) }
+        let reply = try await GuestActions.call(request, directory: machineDirectory, name: name)
+        guard reply.values["image"] == imageName, let png = try mailbox.read(imageName, limit: 64 * 1024 * 1024),
+              let source = CGImageSourceCreateWithData(png as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw Failure("No picture of its screen") }
+        return image
+    }
+
+    /// `interrupted`: another app came to the front while it was opening (apps opening just after login do), so it
+    /// stopped typing; trying again a little later works.
+    enum Outcome: Equatable { case running, loginScreen, unseen, interrupted, failed }
 
     /// Opens Sparehost Companion inside the virtual Mac, the way a person would, with Sparehost's own keyboard: Spotlight,
-    /// Terminal, a new window (so nothing is typed into a program already running there), one `open` command, then the
-    /// window closes itself. Nothing secret is typed. Then waits for the companion to answer.
-    @MainActor private static var opening: Set<String> = []
+    /// Terminal, a new window (so nothing is typed into a program already running there), one `open` command, then that
+    /// window closes. Nothing secret is typed. Then waits for the companion to answer. It types only once it has seen
+    /// the logged-in desktop: at the login screen the keys would go into the password box and count as wrong passwords.
+    /// Once open, the companion opens itself at every login (its login item), so this happens once per virtual Mac.
+    @MainActor private static var opening: [String: Task<Outcome, Never>] = [:]
 
-    @MainActor static func open(_ exchange: URL) async -> Outcome {
+    @MainActor static func open(_ exchange: URL, note: ((String) -> Void)? = nil) async -> Outcome {
         if await state(exchange) != nil { return .running }
         // One at a time per virtual Mac: the window's switch and a command can both ask at once, and two sets of keys
-        // typed together would garble the command. A second caller waits for the first one's result.
+        // typed together would garble the command. A second caller gets the first one's answer.
         let key = exchange.path
-        if opening.contains(key) {
-            for _ in 0..<90 where opening.contains(key) { try? await Task.sleep(nanoseconds: 500_000_000) }
-            return await state(exchange) != nil ? .running : .failed
-        }
-        opening.insert(key)
-        defer { opening.remove(key) }
-        // The guest helper runs only in a logged-in desktop, so its answer is the sign that it's safe to type: at the
-        // login screen the keys would go into the password field (and lock the account after a few tries).
-        guard await helperAnswers(exchange) else { return .loginScreen }
-        // The keys go in with Sparehost's own keyboard (GuestActions: host-control, "drive"), which needs no permission
-        // inside the virtual Mac; the helper types them only if that can't (its typing needs Accessibility there).
+        if let running = opening[key] { return await running.value }
+        let task = Task { @MainActor in await openOnce(exchange, note: note) }
+        opening[key] = task
+        let outcome = await task.value
+        opening[key] = nil
+        return outcome
+    }
+
+    /// The lines of text on the virtual Mac's screen, or nil with no picture.
+    private static func screenText(_ machineDirectory: URL, name: String) async -> [String]? {
+        guard let image = try? await picture(machineDirectory, name: name) else { return nil }
+        return await Task.detached(operation: { DesktopCheck.allText(image) }).value
+    }
+
+
+    @MainActor private static func openOnce(_ exchange: URL, note: ((String) -> Void)?) async -> Outcome {
         let machineDirectory = exchange.deletingLastPathComponent()
         let name = machineDirectory.lastPathComponent
+        switch await desktop(machineDirectory) {
+        case .showing: break
+        case .notShowing: return .loginScreen
+        case .unseen: return .unseen
+        }
+        // The keys go in with Sparehost's own keyboard (GuestActions: host-control, "drive"), which needs no permission
+        // inside the virtual Mac; the helper types them only if that can't (its typing needs Accessibility there).
         func send(_ action: String, _ arguments: [String: String], pause: Double) async throws {
             _ = try await GuestActions.call(Request(action: action, arguments: arguments, timeout: 5), directory: machineDirectory, name: name)
             try await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
         }
         let app = "\(CompanionLink.guestTools)/\(CompanionLink.appName)"
         do {
+            if await settle(machineDirectory) {
+                stderr("companion: running (it opened by itself)")
+                return .running
+            }
             stderr("companion: opening it in the virtual Mac")
-            try await send("key", ["key": "escape"], pause: 0.3)
-            try await send("key", ["key": "cmd+space"], pause: 0.8)
-            try await send("type", ["text": "Terminal"], pause: 1.0)
-            try await send("key", ["key": "return"], pause: 2.5)
-            try await send("key", ["key": "cmd+n"], pause: 1.5)
-            try await send("type", ["text": "open \"\(app)\" --args \(CompanionLink.quietFlag); exit"], pause: 0.3)
-            try await send("key", ["key": "return"], pause: 1)
+            note?("Opening Sparehost Companion inside it… (a Terminal window opens and closes there)")
+            // Spotlight opens Terminal. Just after login it can be slow to find it (its index still loading), so a
+            // second go when Terminal isn't in front after the first.
+            var inFront = false
+            for _ in 0..<2 where !inFront {
+                try await send("key", ["key": "escape"], pause: 0.3)
+                try await send("key", ["key": "cmd+space"], pause: 1.0)
+                try await send("type", ["text": "Terminal"], pause: 2.0)
+                try await send("key", ["key": "return"], pause: 1.0)
+                inFront = await terminalInFront(machineDirectory, seconds: 8)
+            }
+            if await state(exchange) != nil { stderr("companion: running (it opened by itself)"); return .running }
+            // Every key from here goes to Terminal only if Terminal is in front, as seen on the screen: on 2026-12-12
+            // an app opening just after login (Chrome) took the front and got the command typed into its address bar.
+            guard inFront else {
+                stderr("companion: stopped typing: Terminal isn't in front")
+                return .interrupted
+            }
+            try await send("key", ["key": "cmd+n"], pause: 1.0)
+            // A new window's shell takes a moment to start (longer when Terminal has just opened), and keys typed
+            // before it does can be lost: wait while its title still names `login`, at most 15 seconds. With no
+            // picture of the screen, a fixed wait.
+            var waited = 0
+            while waited < 30, let lines = await screenText(machineDirectory, name: name), DesktopCheck.shellStarting(lines) {
+                waited += 1
+                try await Task.sleep(nanoseconds: 500_000_000)
+            }
+            try await Task.sleep(nanoseconds: waited == 0 ? 1_500_000_000 : 500_000_000)
+            guard await terminalInFront(machineDirectory, seconds: 1) else {
+                stderr("companion: stopped typing: Terminal isn't in front")
+                return .interrupted
+            }
+            // -g opens it behind, so Terminal stays in front. No `exit`: the window is closed below, once it has run.
+            try await send("type", ["text": "open -g \"\(app)\" --args \(CompanionLink.quietFlag)"], pause: 0.8)
+            // Return runs it, so it goes in only when the screen shows the command after a shell prompt: the keys went
+            // into a Terminal window. Otherwise Escape takes the typed text back out of whatever had the keyboard (an
+            // address bar reverts with it), and it stops.
+            let lines = await screenText(machineDirectory, name: name) ?? []
+            guard DesktopCheck.typedAfterPrompt(lines, command: "open"), await frontApp(machineDirectory) == "Terminal" else {
+                _ = try? await GuestActions.call(Request(action: "key", arguments: ["key": "escape"], timeout: 5), directory: machineDirectory, name: name)
+                stderr("companion: stopped before running it: the command isn't in a Terminal window")
+                return .interrupted
+            }
+            try await send("key", ["key": "return"], pause: 0.5)
         } catch {
-            stderr("companion: the guest helper did not take the keys: \(error.localizedDescription)")
+            stderr("companion: the keys didn't go in: \(error.localizedDescription)")
             return .failed
         }
         for _ in 0..<40 {
-            if await state(exchange) != nil { stderr("companion: running"); return .running }
+            if await state(exchange) != nil {
+                stderr("companion: running")
+                // Close the Terminal window it was typed in (its shell is idle, so Terminal doesn't ask), but only if
+                // Terminal is still the app in front: ⌘W must never close someone else's window.
+                if await frontApp(machineDirectory) == "Terminal" {
+                    _ = try? await GuestActions.call(Request(action: "key", arguments: ["key": "cmd+w"], timeout: 5), directory: machineDirectory, name: name)
+                } else {
+                    stderr("companion: left its Terminal window open (Terminal isn't in front, or its screen can't be seen)")
+                }
+                return .running
+            }
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
         stderr("companion: did not answer after opening")
@@ -79,6 +223,16 @@ enum Companion {
     }
 
     static let byHand = "In the virtual Mac, open Finder, choose Go ▸ Go to Folder, type /Volumes/My Shared Files/tools and open Sparehost Companion."
+
+    /// What to tell the person when it can't be opened yet (the Settings window and `sparehost set` say the same).
+    static func notYet(_ outcome: Outcome, title: String) -> String? {
+        switch outcome {
+        case .loginScreen: return "“\(title)” isn't at its desktop yet: it's locked, not logged in, or on Apple's setup screens. Get it to its desktop, then try again."
+        case .unseen: return "Sparehost needs to see “\(title)” logged in once, to start its Companion there. Show its window with its desktop, then try again."
+        case .interrupted: return "Another app came to the front in “\(title)” while Sparehost was opening its Companion there, so it stopped typing. Try again."
+        case .running, .failed: return nil
+        }
+    }
 }
 
 // MARK: - The Settings window
@@ -94,7 +248,6 @@ final class MachineSettingsModel: ObservableObject {
     @Published var version: String?
     @Published var isOn = false
     @Published var syncClipboard = false
-    @Published var follow = true
     @Published var sharp = true
     @Published var memory = ""
     @Published var cores = ""
@@ -118,7 +271,6 @@ final class MachineSettingsModel: ObservableObject {
         version = machine.versionTitle
         isOn = library.runtimes[name] != nil
         syncClipboard = SparehostPrefs.bool(vm: name, "syncClipboard", default: false)
-        follow = SparehostPrefs.bool(vm: name, "followWindow", default: true)
         sharp = machine.displayScale == 2
         memory = "\(machine.memoryGiB) GB"
         cores = "\(machine.cpu)"
@@ -133,11 +285,6 @@ final class MachineSettingsModel: ObservableObject {
         MachineWindowController.containing(name)?.refresh()
     }
 
-    func setFollow(_ on: Bool) {
-        SparehostPrefs.set(on, vm: name, "followWindow")
-        follow = on
-        MachineWindowController.containing(name)?.refresh()
-    }
 
     /// 2x (Retina) or 1x: applies at the next start, so only while it is off.
     func setSharp(_ on: Bool) {
@@ -160,12 +307,14 @@ final class MachineSettingsModel: ObservableObject {
                 guest = state
                 guestKnown = true
                 guestNote = ""
-            } else if await Companion.helperAnswers(runtime.exchange) {
-                guestKnown = false
-                guestNote = "Turning one on also opens Sparehost Companion inside it, once."
             } else {
+                // Not running yet: say what turning one on will do, from what its screen shows (one look, no waiting).
                 guestKnown = false
-                guestNote = "It's at its login screen or still starting. Log in there once; after that these can change it."
+                switch await Companion.desktop(runtime.exchange.deletingLastPathComponent(), looks: 1) {
+                case .showing: guestNote = "Turning one on opens Sparehost Companion inside it first (once)."
+                case .notShowing: guestNote = "“\(title)” isn't at its desktop yet (locked, not logged in, or on Apple's setup screens). Get it there to change these."
+                case .unseen: guestNote = "Turning one on opens Sparehost Companion inside it first (once), while its window shows its desktop."
+                }
             }
         }
     }
@@ -197,7 +346,7 @@ final class MachineSettingsModel: ObservableObject {
             let state: GuestSwitches.State
             switch await GuestSwitches.ready(exchange, note: { self.outcome[switchName] = $0 }) {
             case .ready(let ready): state = ready
-            case .loginScreen: outcome[switchName] = "It's at its login screen or still starting. Log in there once, then turn this on."; return
+            case .notYet(let why): outcome[switchName] = Companion.notYet(why, title: title) ?? "Not changed."; return
             case .failed(let why): outcome[switchName] = why + " Then try again."; return
             }
             guest = state; guestKnown = true
@@ -295,11 +444,6 @@ struct MachinePane: View {
                     }
                     .disabled(!model.canChange(switchName))
                 }
-                Toggle(isOn: Binding(get: { model.follow }, set: { model.setFollow($0) })) {
-                    Text("Resize with window")
-                    Text(model.sharp ? "The virtual Mac's screen follows the window's size." : "Needs the sharp screen below.")
-                }
-                .disabled(!model.sharp)
             }
             Section {
                 Picker(selection: Binding(get: { model.sharp }, set: { model.setSharp($0) })) {
@@ -384,7 +528,11 @@ final class GeneralSettingsModel: ObservableObject {
         askBeforeShutDown = SparehostPrefs.bool(vm: nil, "askBeforeShutDown", default: true)
         reloadUpdates()
     }
-    func setKeepBar(_ on: Bool) { SparehostPrefs.defaults.set(on, forKey: "fullScreenBar"); keepBar = on }
+    func setKeepBar(_ on: Bool) {
+        SparehostPrefs.defaults.set(on, forKey: "fullScreenBar")
+        keepBar = on
+        WindowToolbar.applyFullScreenBar(changed: true)   // shows at once in a window already in full screen
+    }
     func setAsk(_ on: Bool) { SparehostPrefs.set(on, vm: nil, "askBeforeShutDown"); askBeforeShutDown = on }
 
     // MARK: Installers (the user can delete a kept installer)

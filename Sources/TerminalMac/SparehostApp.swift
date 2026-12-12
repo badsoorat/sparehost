@@ -316,8 +316,6 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         view.addItem(NSMenuItem(title: "Hide Toolbar", action: #selector(NSWindow.toggleToolbarShown(_:)), keyEquivalent: ""))
         view.addItem(NSMenuItem(title: "Customize Toolbar…", action: #selector(NSWindow.runToolbarCustomizationPalette(_:)), keyEquivalent: ""))
         view.addItem(.separator())
-        view.addItem(item("Resize with Window", #selector(toggleFollowWindow(_:)), symbol: "arrow.up.left.and.arrow.down.right"))
-        view.addItem(.separator())
         let previous = item("Show Previous Tab", #selector(showPreviousTab(_:)), key: "\t")
         previous.keyEquivalentModifierMask = [.control, .shift]
         view.addItem(previous)
@@ -405,9 +403,6 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         case #selector(toggleClipboard(_:)):
             item.state = runtime?.clipboard?.on == true ? .on : .off
             return runtime?.clipboard != nil
-        case #selector(toggleFollowWindow(_:)):
-            item.state = SparehostPrefs.bool(vm: name, "followWindow", default: true) ? .on : .off
-            return isMachine
         case #selector(startMachine(_:)):
             item.title = "Start “\(title)”"
             return state == .stopped
@@ -451,11 +446,6 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         guard let name = frontName, let sync = library.runtimes[name]?.clipboard else { return }
         sync.setOn(!sync.on)
         SparehostPrefs.set(sync.on, vm: name, "syncClipboard")
-        front?.refresh()
-    }
-    @objc func toggleFollowWindow(_ sender: Any?) {
-        guard let name = frontName else { return }
-        SparehostPrefs.set(!SparehostPrefs.bool(vm: name, "followWindow", default: true), vm: name, "followWindow")
         front?.refresh()
     }
     @objc func startMachine(_ sender: Any?) { if let front { front.start(front.selected) } }

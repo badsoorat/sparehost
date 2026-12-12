@@ -19,7 +19,7 @@ SPARKLE_ACCOUNT="${SPARKLE_ACCOUNT:-sparehost}"
 DOWNLOAD_BASE="${DOWNLOAD_BASE:-https://github.com/$GITHUB_REPO/releases/download}"
 
 VERSION="${1:-}"
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Usage: ./release.sh 1.2.3 [--publish]" >&2; exit 1; }
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "Usage: ./release.sh 1.2.3 [--publish] (1.2.3.4 for a fix)" >&2; exit 1; }
 MODE="${2:-prepare}"
 OUT="$HERE/dist.noindex/release-$VERSION"
 NOTES="$HERE/release-notes/$VERSION.md"

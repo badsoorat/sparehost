@@ -281,8 +281,8 @@ final class CLI {
     action [NAME] scroll --dy -300 [--dx 0 --x 640 --y 400]
 
     settings [NAME]             Sparehost's settings, or a virtual Mac's, as JSON
-    set NAME SETTING on|off     A virtual Mac's: clipboard, passwordless, unlocked, awake,
-                                resize-with-window; screen sharp|standard (while it's off)
+    set NAME SETTING on|off     A virtual Mac's: clipboard, passwordless, unlocked, awake;
+                                screen sharp|standard (while it's off)
     set SETTING on|off          Sparehost's: toolbar-in-full-screen, ask-before-closing-tab,
                                 check-updates, install-updates
     updates [--check]           Version and update settings; --check checks now (app open)

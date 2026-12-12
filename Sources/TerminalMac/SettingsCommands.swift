@@ -37,6 +37,7 @@ enum SettingsApply {
         switch setting.kind {
         case .pref(let key, _):
             SparehostPrefs.set(on, vm: machine, key)
+            if key == "fullScreenBar" { WindowToolbar.applyFullScreenBar(changed: true) }
             if let machine {
                 if key == "syncClipboard", let runtime = MachineLibrary.shared.runtimes[machine] {
                     runtime.clipboard?.setOn(on)
@@ -137,7 +138,6 @@ extension CLI {
         var out = ["setting": setting.name, "value": SettingsApply.current(setting, machine: machine, store: store) ?? value]
         if let machine { out["name"] = machine }
         if setting.kind == .screen { out["note"] = "Applies the next time it starts." }
-        if setting.name == "toolbar-in-full-screen" { out["note"] = "Applies the next time a window goes full screen." }
         try printJSON(out)
     }
 
@@ -150,7 +150,12 @@ extension CLI {
         let state: GuestSwitches.State
         switch await GuestSwitches.ready(exchange, note: { stderr($0) }) {
         case .ready(let ready): state = ready
-        case .loginScreen: throw Failure("“\(machine)” is at its login screen or still starting. Ask the user to log in there once, then try again.")
+        case .notYet(.unseen):
+            throw Failure("Sparehost Companion isn't running in “\(machine)” yet, and Sparehost can't see its screen to check it's logged in (its window isn't on screen). Ask the user to show its window with its desktop once, then try again. After that the Companion opens by itself at every login.")
+        case .notYet(.interrupted):
+            throw Failure("Another app came to the front in “\(machine)” while Sparehost was opening its Companion there, so it stopped typing. Try again in a few seconds.")
+        case .notYet:
+            throw Failure("“\(machine)” isn't at its desktop yet: it's locked, not logged in, or on Apple's setup screens. Ask the user to get it to its desktop, then try again. Sparehost Companion then opens by itself.")
         case .failed(let why): throw Failure(why)
         }
         let command = "sparehost set \(machine) \(switchName.rawValue) \(on ? "on" : "off")"

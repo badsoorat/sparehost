@@ -35,17 +35,21 @@ enum GuestSwitches {
                      build: Int(values["build"] ?? "") ?? 0)
     }
 
-    enum Readiness { case ready(State), loginScreen, failed(String) }
+    /// `notYet`: it can't be opened now (locked or not logged in, or its screen can't be seen): Companion.notYet says
+    /// what to do.
+    enum Readiness { case ready(State), notYet(Companion.Outcome), failed(String) }
 
     /// Opens the companion if it isn't running, then waits for a copy new enough: an older one updates itself from the
     /// shared folder within about 30 seconds of Sparehost being updated.
-    static func ready(_ exchange: URL, note: (String) -> Void) async -> Readiness {
+    static func ready(_ exchange: URL, note: @escaping (String) -> Void) async -> Readiness {
         if await Companion.state(exchange) == nil {
-            note("Opening Sparehost Companion inside it… (a Terminal window opens and closes there)")
-            switch await Companion.open(exchange) {
+            note("Looking for Sparehost Companion inside it…")
+            switch await Companion.open(exchange, note: note) {
             case .running: break
-            case .loginScreen: return .loginScreen
-            case .failed: return .failed("Sparehost couldn't open its companion there. \(Companion.byHand)")
+            case .loginScreen: return .notYet(.loginScreen)
+            case .unseen: return .notYet(.unseen)
+            case .interrupted: return .notYet(.interrupted)
+            case .failed: return .failed("Sparehost couldn't open its Companion there. \(Companion.byHand)")
             }
         }
         for attempt in 0..<45 {

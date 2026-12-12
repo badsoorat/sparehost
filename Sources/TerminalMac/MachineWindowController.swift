@@ -339,7 +339,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
                                openGuest: { done in Task { @MainActor in
                                    switch await GuestSwitches.ready(exchange, note: { _ in }) {
                                    case .ready: done(.running)
-                                   case .loginScreen: done(.loginScreen)
+                                   case .notYet(let outcome): done(outcome)
                                    case .failed: done(.failed)
                                    }
                                } })
@@ -578,6 +578,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     func windowDidBecomeKey(_ notification: Notification) {
         if let view = container.subviews.first as? VZVirtualMachineView { window?.makeFirstResponder(view) }
+        WindowToolbar.applyFullScreenBar()   // the full-screen toolbar setting may have changed since it went full screen
     }
 
     // In full screen the toolbar stays on screen.
