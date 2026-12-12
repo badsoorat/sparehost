@@ -35,6 +35,39 @@ enum ViewPicture {
         return best?.image
     }
 
+    /// The frames `view` holds now: each IOSurface's id and seed (it changes each time a frame is drawn into it).
+    static func frameStamp(_ view: NSView) -> [UInt32: UInt32] {
+        var stamp: [UInt32: UInt32] = [:]
+        var layers: [CALayer] = []
+        func collect(_ view: NSView) {
+            if let layer = view.layer { layers.append(layer) }
+            view.subviews.forEach(collect)
+        }
+        collect(view)
+        var seen = Set<ObjectIdentifier>()
+        while let layer = layers.popLast() {
+            guard seen.insert(ObjectIdentifier(layer)).inserted else { continue }
+            if let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == IOSurfaceGetTypeID() {
+                let surface = unsafeBitCast(contents as CFTypeRef, to: IOSurfaceRef.self)
+                stamp[IOSurfaceGetID(surface)] = IOSurfaceGetSeed(surface)
+            }
+            layers.append(contentsOf: layer.sublayers ?? [])
+        }
+        return stamp
+    }
+
+    /// Whether a frame newer than `stamp` reaches `view` within `seconds` (1.0.2.3: only for a view that was in no
+    /// window, which may hold an old frame; a view in any window has the current one).
+    static func newFrame(_ view: NSView, since stamp: [UInt32: UInt32], within seconds: Double) async -> Bool {
+        let until = Date().addingTimeInterval(seconds)
+        repeat {
+            let now = frameStamp(view)
+            if !now.isEmpty, now != stamp { return true }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        } while Date() < until
+        return false
+    }
+
     private static let context = CIContext(options: [.cacheIntermediates: false])
 
     /// A layer's contents as a picture, if it is one.

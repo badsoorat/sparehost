@@ -324,7 +324,11 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     private func show(_ view: NSView) {
         guard container.subviews.first !== view else { return }
-        container.subviews.forEach { $0.removeFromSuperview() }
+        // A virtual Mac's view leaving the window goes backstage (1.0.2.3), so its screenshots stay current.
+        for shown in container.subviews {
+            if let runtime = MachineLibrary.shared.runtimes.values.first(where: { $0.viewMade && $0.view === shown }) { runtime.leaveWindow() }
+            else { shown.removeFromSuperview() }
+        }
         view.frame = container.bounds
         view.autoresizingMask = [.width, .height]
         container.addSubview(view)

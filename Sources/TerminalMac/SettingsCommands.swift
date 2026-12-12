@@ -151,7 +151,7 @@ extension CLI {
         switch await GuestSwitches.ready(exchange, note: { stderr($0) }) {
         case .ready(let ready): state = ready
         case .notYet(.unseen):
-            throw Failure("Sparehost Companion isn't running in “\(machine)” yet, and Sparehost can't see its screen to check it's logged in (its window isn't on screen). Ask the user to show its window with its desktop once, then try again. After that the Companion opens by itself at every login.")
+            throw Failure("Sparehost Companion isn't running in “\(machine)” yet, and Sparehost has no picture of its screen yet to check it's logged in (it is probably still starting). Try again in a few seconds. After that the Companion opens by itself at every login.")
         case .notYet(.interrupted):
             throw Failure("Another app came to the front in “\(machine)” while Sparehost was opening its Companion there, so it stopped typing. Try again in a few seconds.")
         case .notYet:

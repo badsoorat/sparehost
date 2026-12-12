@@ -36,7 +36,7 @@ sparehost action NAME scroll --dy -300 --x X --y Y
 
 Text is sent as Unicode keyboard events, not through the clipboard. No shell-execution action exists.
 
-Screenshots work whatever is in full screen. While the VM's window isn't on screen (another Space, minimised, hidden, another tab), the helper inside the guest takes the picture; if it can't (the guest is at its login screen), you get a message saying so, never a crash. Ask the user to bring the window on screen or log in.
+Screenshots work whatever is on the user's screen: the VM's window can be on another Space, minimised, hidden or behind other windows, and its tab need not be in front. Sparehost keeps a current picture of the VM's screen itself. Only just after a start may there be no picture yet: you get a message saying so, never a crash. Wait a few seconds and try again.
 
 ## Settings, with no window
 

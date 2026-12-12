@@ -76,12 +76,11 @@ enum GuestDrive {
                     "screenRecording": "true", "accessibility": "true", "version": sparehostVersion]
         case "screenshot", "snapshot":
             guard let id = arguments["requestID"], UUID(uuidString: id) != nil else { throw Failure("Missing request id") }
-            // The picture Sparehost's own window shows, while it is on screen (ViewPicture: Apple's screenshot call is
-            // never used). Otherwise the guest helper takes it (GuestActions), or the agent is told why it can't.
-            let screen = runtime.screen
-            guard ScreenshotRule.direct(screen) else { throw Failure("\(unavailable): its screen view is \(screen.rawValue)") }
-            guard let image = ViewPicture.take(runtime.view) else {
-                throw Failure("\(unavailable): the window has no picture of the screen yet")
+            // The picture Sparehost's own screen view holds, wherever it is: on screen, off screen, or backstage
+            // (1.0.2.3; ViewPicture: Apple's screenshot call is never used). Before the first frame the guest helper
+            // takes it (GuestActions), or the agent is told why it can't.
+            guard let image = await runtime.livePicture() else {
+                throw Failure("\(unavailable): its screen view (\(runtime.screen.rawValue)) has no picture yet")
             }
             let sized = scale == 1 ? image : (resize(image, to: points) ?? image)
             guard let png = pngData(sized) else { throw Failure("Cannot encode the screenshot") }

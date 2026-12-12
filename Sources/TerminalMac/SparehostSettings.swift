@@ -28,12 +28,12 @@ enum Companion {
         case showing
         /// Its screen shows no menu bar: the login or lock screen, Apple's setup screens, or a screen gone dark.
         case notShowing
-        /// No picture of its screen: its window isn't on screen (another desktop, minimised, or no window).
+        /// No picture of its screen yet (1.0.2.3: the window being off screen no longer matters).
         case unseen
     }
 
     /// Looks for a logged-in desktop (DesktopCheck: macOS's menu bar) in the picture of the virtual Mac's screen that
-    /// Sparehost's window already holds, the same picture as `sparehost action NAME screenshot`. The bar takes a few
+    /// Sparehost's screen view already holds, the same picture as `sparehost action NAME screenshot`. The bar takes a few
     /// seconds to appear after login, so it looks `looks` times, 1.5 seconds apart, before saying it isn't there.
     /// With no picture it doesn't type at all (a guest helper, where one is installed, takes the picture instead).
     static func desktop(_ machineDirectory: URL, looks: Int = 3) async -> Desktop {

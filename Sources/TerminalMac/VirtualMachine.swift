@@ -164,6 +164,8 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
     func start() async throws {
         try await vm.start()
         log("VM '\(machine.name)' is running (PID \(getpid())).")
+        // 1.0.2.3: its screen view takes frames from the first one, backstage until a tab shows it.
+        holdBackstage()
         startClipboard()
         loop = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled {
@@ -208,17 +210,67 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
         }
     }
 
-    /// Whether `view` has been made (a `sparehost start` process without a window never makes it).
+    /// Whether `view` has been made (at the start, 1.0.2.3: it waits backstage until a tab shows it).
     private(set) var viewMade = false
-    /// Where its screen view is now, for ScreenshotRule: in a window on screen, in one that isn't, or in none.
+    /// Where its screen view is now, for ScreenshotRule: in a window on screen, in one that isn't, backstage, or in none.
     var screen: ScreenshotRule.Screen {
         guard viewMade, let window = view.window, view.superview != nil else { return .noWindow }
+        if window === backstage { return .backstage }
         // Every check counts: a window opened on another Space (an agent's `start --window` while the user is in a
         // full-screen app) still says occlusionState .visible until it has been on screen once, and a screenshot then
         // stops the virtual Mac (2026-12-11, the test copy). The window server's own "on screen" is the last word.
         let onScreen = window.isVisible && !window.isMiniaturized && !NSApp.isHidden && window.isOnActiveSpace
             && window.occlusionState.contains(.visible) && Self.windowServerShows(window.windowNumber)
         return onScreen ? .showing : .notShowing
+    }
+
+    /// 1.0.2.3: Sparehost's window that is never put on screen (ScreenshotRule.backstage). The screen view waits here
+    /// from the start and whenever no tab shows it, and Apple keeps sending it frames there as in any window (a test
+    /// VM, 2026-12-12), so screenshots stay current. It is never ordered in, takes no clicks or keys, and is on no
+    /// Space; a tab that shows this virtual Mac takes the view back as it is.
+    private var backstage: NSWindow?
+
+    /// Puts the screen view backstage if no window holds it (making the view if need be).
+    func holdBackstage() {
+        if viewMade, view.window != nil { return }
+        moveBackstage(from: nil)
+    }
+    /// A tab is about to stop showing this view: it goes backstage, still getting frames.
+    func leaveWindow() {
+        guard viewMade, let from = view.window, from !== backstage else { return }
+        moveBackstage(from: from)
+    }
+    private func moveBackstage(from: NSWindow?) {
+        // The same size, on the same display: a 2x virtual Mac's screen follows its view (WindowToolbar), so it stays.
+        let size = viewMade && view.frame.width > 0 && view.frame.height > 0
+            ? view.frame.size : NSSize(width: machine.width, height: machine.height)
+        let window = backstage ?? {
+            let made = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+            made.isReleasedWhenClosed = false
+            made.ignoresMouseEvents = true
+            made.collectionBehavior = [.ignoresCycle, .transient]
+            made.contentView = NSView(frame: NSRect(origin: .zero, size: size))
+            backstage = made
+            return made
+        }()
+        if let from { window.setFrameOrigin(from.frame.origin) }
+        window.setContentSize(size)
+        view.removeFromSuperview()
+        view.frame = NSRect(origin: .zero, size: size)
+        window.contentView?.addSubview(view)
+    }
+
+    /// A current picture of its screen from its own view (ViewPicture: nothing is asked of the virtual Mac), wherever
+    /// the view is. A view found in no window may hold an old frame: moved backstage, it gets up to 2 seconds for a
+    /// fresh one. nil before the first frame.
+    func livePicture() async -> CGImage? {
+        if screen == .noWindow {
+            let before = viewMade ? ViewPicture.frameStamp(view) : [:]
+            holdBackstage()
+            guard await ViewPicture.newFrame(view, since: before, within: 2) else { return nil }
+        }
+        guard ScreenshotRule.direct(screen) else { return nil }
+        return ViewPicture.take(view)
     }
 
     /// The window server's answer: is this window on the screen now?
@@ -305,6 +357,7 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
         stopping = false
         stopDeadline = nil
         loop?.cancel(); loop = nil
+        backstage?.contentView?.subviews.forEach { $0.removeFromSuperview() }
         if let clipboard { clipboard.setOn(false); clipboard.stop() }
         socketListener = nil        // goes with the stopped virtual Mac's socket device
         direct = nil

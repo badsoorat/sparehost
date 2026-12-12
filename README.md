@@ -17,8 +17,9 @@ touching your own desktop.
 - **Switches that change the virtual Mac's own settings:** make it passwordless (no macOS password, logs in by
   itself), keep it unlocked (no password after sleep), keep it awake (no sleep, no screen saver).
 - **For AI agents:** the `sparehost` command and an MCP server take screenshots, click, type and press keys inside
-  the virtual Mac, never on your own desktop, whatever is in full screen. Every switch in Settings has a command too
-  (`sparehost settings`, `sparehost set`), so an agent can change them for you (`skills/sparehost/SKILL.md`).
+  the virtual Mac, never on your own desktop, even while its window is off screen or its tab is hidden. Every
+  switch in Settings has a command too (`sparehost settings`, `sparehost set`), so an agent can change them for you
+  (`skills/sparehost/SKILL.md`).
 - **Updates itself:** it checks once a day, downloads quietly and installs when you quit. Settings ▸ General ▸
   Updates turns either off.
 
