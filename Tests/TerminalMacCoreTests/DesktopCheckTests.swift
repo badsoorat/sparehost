@@ -57,14 +57,37 @@ final class DesktopCheckTests: XCTestCase {
     }
 
     func testTheCommandMustFollowAShellPrompt() {
-        let command = "open"
-        // Read from a test VM on 2026-12-12: in Terminal, and in Chrome's address bar (its icon read as "G").
-        XCTAssertTrue(DesktopCheck.typedAfterPrompt(["vm2@VM2s-Virtual-Machine ~ % open -g \"/Volumes/My Shared Files\""], command: command))
-        XCTAssertTrue(DesktopCheck.typedAfterPrompt(["bash-3.2$ open -g x"], command: command))
-        XCTAssertTrue(DesktopCheck.typedAfterPrompt(["vm2@VM2s-Virtual-Machine ~ % open —g \"/Volumes/My Shared Files\" —-args"], command: command))
-        XCTAssertFalse(DesktopCheck.typedAfterPrompt(["G open -g \"Nolumes/My Shared X"], command: command))
-        XCTAssertFalse(DesktopCheck.typedAfterPrompt(["open -g \"/Volumes/My Shared"], command: command))
-        XCTAssertFalse(DesktopCheck.typedAfterPrompt(["vm2@VM2s-Virtual-Machine ~ %"], command: command))
+        let marker = "Sparehost Companion.app"
+        let path = "\"/Volumes/My Shared Files/tools/Sparehost Companion.app\""
+        // In Terminal, as read on 2026-12-12, including the reading that dropped "~ % open".
+        XCTAssertTrue(DesktopCheck.typedAfterPrompt(["vm2@VM2s-Virtual-Machine ~ % open -g \(path) --args --from-sparehost"], marker: marker))
+        XCTAssertTrue(DesktopCheck.typedAfterPrompt(["vm2@VM2s-Virtual-Machine -g \(path) -args -from-sparehost"], marker: marker))
+        XCTAssertTrue(DesktopCheck.typedAfterPrompt(["vm2@VM2s-Virtual-Machine ~ % open —g \(path) —-args"], marker: marker))
+        XCTAssertTrue(DesktopCheck.typedAfterPrompt(["Mac:~ me$ open -g \(path)"], marker: marker))
+        // Elsewhere: Chrome's address bar (its icon read as "G"), its search page, a bare field, nothing typed.
+        XCTAssertFalse(DesktopCheck.typedAfterPrompt(["G open -g \(path) --args"], marker: marker))
+        XCTAssertFalse(DesktopCheck.typedAfterPrompt(["G open -g \"Nolumes/My Shared X"], marker: marker))
+        XCTAssertFalse(DesktopCheck.typedAfterPrompt(["No results found for open -g \(path) --args"], marker: marker))
+        XCTAssertFalse(DesktopCheck.typedAfterPrompt(["google.com/search?q=open+-g+\"%2FVolumes%2FMy+Shared+Files%2Ftools%2FSparehost+Companion.app\""], marker: marker))
+        XCTAssertFalse(DesktopCheck.typedAfterPrompt(["open -g \(path)"], marker: marker))
+        XCTAssertFalse(DesktopCheck.typedAfterPrompt(["vm2@VM2s-Virtual-Machine ~ %"], marker: marker))
+    }
+
+    func testAPromptAndTheCommandReadAsTwoPiecesMakeOneLine() {
+        // As read from a virtual Mac on 2026-12-12: Terminal's prompt and the typed command came back as two pieces,
+        // so 1.0.2.1 didn't press Return. Boxes in parts of a 1280×800 picture, from the bottom left.
+        let prompt = DesktopCheck.TextPiece(text: "vm2@VM2s-Virtual-Machine ~ %", box: CGRect(x: 0.066, y: 0.822, width: 0.15, height: 0.016))
+        let command = DesktopCheck.TextPiece(text: "open -g \"/Volumes/My Shared Files/tools/Sparehost Companion.app\" --args --from-sparehost",
+                                             box: CGRect(x: 0.222, y: 0.823, width: 0.42, height: 0.015))
+        let farAway = DesktopCheck.TextPiece(text: "Sign in", box: CGRect(x: 0.88, y: 0.822, width: 0.05, height: 0.016))
+        let title = DesktopCheck.TextPiece(text: "vm2 — -zsh — 120×30", box: CGRect(x: 0.2, y: 0.9, width: 0.12, height: 0.016))
+        let lines = DesktopCheck.lines([command, farAway, title, prompt])
+        XCTAssertEqual(lines.first, "vm2 — -zsh — 120×30")
+        XCTAssertTrue(lines.contains("vm2@VM2s-Virtual-Machine ~ % open -g \"/Volumes/My Shared Files/tools/Sparehost Companion.app\" --args --from-sparehost"))
+        XCTAssertTrue(lines.contains("Sign in"))
+        XCTAssertTrue(DesktopCheck.typedAfterPrompt(lines, marker: "Sparehost Companion.app"))
+        // Apart, as 1.0.2.1 saw them, the check fails.
+        XCTAssertFalse(DesktopCheck.typedAfterPrompt([prompt.text, command.text], marker: "Sparehost Companion.app"))
     }
 
     func testAStillScreenAndAMovedWindow() {

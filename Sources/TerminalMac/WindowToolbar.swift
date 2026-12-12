@@ -136,6 +136,8 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     private var waitingFor: Companion.Outcome?
     /// Tries stopped because another app came to the front (Companion.open); after 3 it says how to open it by hand.
     private var interruptedTries = 0
+    /// Whether Sparehost Companion answered at the last look: when it stops answering, Sparehost opens it again.
+    private var companionWasThere = false
     /// The front tab's virtual Mac: its own Sync clipboard setting (vm.<name>.…).
     private(set) var vmName: String?
     /// false when a window owns the toolbar and asks this for its items.
@@ -403,11 +405,24 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     /// Sparehost opens it in the virtual Mac by itself, so the user never opens a file in the virtual Mac. It types only
     /// once it sees the logged-in desktop (Companion.open); until then (locked, not logged in, or this window not on
     /// screen) it says nothing, looks again a few seconds later, and logs only when what it waits for changes. Only if
-    /// opening fails in a logged-in desktop does it say, once, how to open it by hand.
+    /// opening fails in a logged-in desktop does it say, once, how to open it by hand. If the Companion quits later
+    /// (or the virtual Mac restarts), the same starts over 4 seconds after it stops answering; after a restart it
+    /// usually opens by itself at login, and Sparehost then types nothing.
     private func refreshClipboard() {
         guard let clipboard, let group = clipboardItem else { return }
         let on = clipboard.isOn()
         group.subitems.first?.toolTip = clipboardTip(on: on)
+        // Switched on anywhere (here, Settings or `sparehost set`), the 4 seconds start now.
+        if !on { clipboardOnSince = nil } else if clipboardOnSince == nil { clipboardOnSince = Date() }
+        let there = on && clipboard.guestThere()
+        if there {
+            setupShown = false
+            interruptedTries = 0
+            clipboardOnSince = Date()
+        } else if companionWasThere, on {
+            stderr("toolbar: Sparehost Companion stopped answering; opening it again if it doesn't come back in 4 seconds")
+        }
+        companionWasThere = there
         guard on, !setupShown, let since = clipboardOnSince, Date().timeIntervalSince(since) > 4, !clipboard.guestThere(),
               let window, window.isVisible, window.attachedSheet == nil else { return }
         setupShown = true

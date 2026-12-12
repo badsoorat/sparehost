@@ -57,6 +57,17 @@ enum Companion {
         return await Task.detached(operation: { DesktopCheck.frontApp(DesktopCheck.menuBarWords(image)) }).value
     }
 
+    /// Why it stopped typing. When the window left the screen meanwhile (the person looked at another window), that's
+    /// `unseen`, not `interrupted`: it waits quietly and starts again once the screen shows, as at the start.
+    private static func stopped(_ machineDirectory: URL, _ why: String) async -> Outcome {
+        if (try? await picture(machineDirectory, name: machineDirectory.lastPathComponent)) == nil {
+            stderr("companion: stopped typing: its window left the screen; it starts again once the screen shows")
+            return .unseen
+        }
+        stderr("companion: stopped typing: \(why)")
+        return .interrupted
+    }
+
     /// Waits, at most `seconds`, until the virtual Mac's screen has stayed still for three looks 1.5 seconds apart.
     /// Just after login, apps that reopen take the keyboard as their windows appear, before the menu bar shows their
     /// name (Chrome, on 2026-12-12, got the command typed into its address bar while the bar still said Terminal).
@@ -158,22 +169,25 @@ enum Companion {
             stderr("companion: opening it in the virtual Mac")
             note?("Opening Sparehost Companion inside it… (a Terminal window opens and closes there)")
             // Spotlight opens Terminal. Just after login it can be slow to find it (its index still loading), so a
-            // second go when Terminal isn't in front after the first.
+            // second go when Terminal isn't in front after the first. While it says "Indexing…", Spotlight can bring
+            // Terminal to the front and still keep its own search box open with the keyboard (2026-12-12, a test VM
+            // just restarted): two Escapes close it (the first empties it) before and after, and in a Terminal window
+            // they do nothing.
             var inFront = false
             for _ in 0..<2 where !inFront {
+                try await send("key", ["key": "escape"], pause: 0.3)
                 try await send("key", ["key": "escape"], pause: 0.3)
                 try await send("key", ["key": "cmd+space"], pause: 1.0)
                 try await send("type", ["text": "Terminal"], pause: 2.0)
                 try await send("key", ["key": "return"], pause: 1.0)
                 inFront = await terminalInFront(machineDirectory, seconds: 8)
+                try await send("key", ["key": "escape"], pause: 0.3)
+                try await send("key", ["key": "escape"], pause: 0.5)
             }
             if await state(exchange) != nil { stderr("companion: running (it opened by itself)"); return .running }
             // Every key from here goes to Terminal only if Terminal is in front, as seen on the screen: on 2026-12-12
             // an app opening just after login (Chrome) took the front and got the command typed into its address bar.
-            guard inFront else {
-                stderr("companion: stopped typing: Terminal isn't in front")
-                return .interrupted
-            }
+            guard inFront else { return await stopped(machineDirectory, "Terminal isn't in front") }
             try await send("key", ["key": "cmd+n"], pause: 1.0)
             // A new window's shell takes a moment to start (longer when Terminal has just opened), and keys typed
             // before it does can be lost: wait while its title still names `login`, at most 15 seconds. With no
@@ -184,20 +198,16 @@ enum Companion {
                 try await Task.sleep(nanoseconds: 500_000_000)
             }
             try await Task.sleep(nanoseconds: waited == 0 ? 1_500_000_000 : 500_000_000)
-            guard await terminalInFront(machineDirectory, seconds: 1) else {
-                stderr("companion: stopped typing: Terminal isn't in front")
-                return .interrupted
-            }
+            guard await terminalInFront(machineDirectory, seconds: 1) else { return await stopped(machineDirectory, "Terminal isn't in front") }
             // -g opens it behind, so Terminal stays in front. No `exit`: the window is closed below, once it has run.
             try await send("type", ["text": "open -g \"\(app)\" --args \(CompanionLink.quietFlag)"], pause: 0.8)
             // Return runs it, so it goes in only when the screen shows the command after a shell prompt: the keys went
             // into a Terminal window. Otherwise Escape takes the typed text back out of whatever had the keyboard (an
             // address bar reverts with it), and it stops.
             let lines = await screenText(machineDirectory, name: name) ?? []
-            guard DesktopCheck.typedAfterPrompt(lines, command: "open"), await frontApp(machineDirectory) == "Terminal" else {
+            guard DesktopCheck.typedAfterPrompt(lines, marker: CompanionLink.appName), await frontApp(machineDirectory) == "Terminal" else {
                 _ = try? await GuestActions.call(Request(action: "key", arguments: ["key": "escape"], timeout: 5), directory: machineDirectory, name: name)
-                stderr("companion: stopped before running it: the command isn't in a Terminal window")
-                return .interrupted
+                return await stopped(machineDirectory, "the command isn't in a Terminal window")
             }
             try await send("key", ["key": "return"], pause: 0.5)
         } catch {
