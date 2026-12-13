@@ -1,6 +1,6 @@
 # Sparehost
 
-Virtual Macs in a window, one tab each, on an Apple silicon Mac.
+Virtual Macs on an Apple silicon Mac: Home shows every one, and each one running has its own tab.
 
 Sparehost runs real macOS virtual machines with Apple's own Virtualization framework. Each virtual Mac is a separate
 Mac, with its own apps, files and accounts, so you (or an AI agent) can test, browse and click around without
@@ -8,9 +8,10 @@ touching your own desktop.
 
 ## What it does
 
-- **Two virtual Macs in tabs.** Pick any macOS from 12 Monterey to the newest your Mac runs; Sparehost downloads it
-  from Apple and sizes memory, cores and disk for it. Apple lets a Mac run two macOS virtual machines at once, so
-  Sparehost keeps two.
+- **As many virtual Macs as your disk holds.** Home shows each one as a card with its last screen, its size and
+  whether it runs; open one and it runs in a tab. Pick any macOS from 12 Monterey to the newest your Mac runs;
+  Sparehost downloads it from Apple and sizes memory, cores and disk for it. Apple lets a Mac run two macOS virtual
+  machines at once: start a third and Sparehost asks which one to shut down, then starts it.
 - **Set it up for me:** a new virtual Mac can be ready with nobody at it. Sparehost answers macOS's setup screens
   itself, with no window (English, your Mac's region, no Apple Account), then makes it passwordless and keeps it
   awake. A switch in New Virtual Mac, or `sparehost setup NAME`.

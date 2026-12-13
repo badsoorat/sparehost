@@ -4,10 +4,10 @@ import TerminalMacCore
 import ClipboardSync
 import Darwin
 
-// Each virtual Mac has its own settings and its own tab. Before 2.0 every virtual Mac ran in its own
-// copy of the app. Tabs can only hold windows of one app, so one Sparehost now runs both virtual Macs: the library knows
-// every virtual Mac on this Mac (the folders in machines/), runs up to two of them (Apple's limit for macOS guests;
-// at most two in total), and tells the windows when one starts or stops.
+// Each virtual Mac has its own settings, a card on Home and, while it runs, a tab. One Sparehost runs them all: the
+// library knows every virtual Mac on this Mac (the folders in machines/, any number: only disk space limits them),
+// runs up to two at once (Apple's limit for macOS guests; a setup counts, since installing runs one), and tells the
+// windows and Home when one starts or stops.
 //
 // The same library runs inside a `sparehost start` process (`__run`, no Dock icon until a window is asked for). There
 // it holds one virtual Mac and ends the process when that one stops, as before 2.0.
@@ -56,28 +56,18 @@ enum VMLog {
 @MainActor
 final class MachineLibrary {
     static let shared = MachineLibrary()
-    /// Apple runs at most two macOS virtual Macs at once on a Mac, so Sparehost keeps at most two in total.
-    static let capacity = 2
+    /// Apple runs at most two macOS virtual Macs at once on a Mac. Keeping more has no limit but disk space.
+    static let maxRunning = RunLimit.maxRunningMacOS
     /// Posted on the main thread when a virtual Mac is added, removed, starts or stops. `object` is its name, or nil.
     static let changed = Notification.Name("SparehostLibraryChanged")
 
-    /// A fresh install opens with two empty tabs, each leading the user to set one up.
-    /// A tab with no virtual Mac yet has an ID starting with this ("+" is never in a folder name); it shows the
-    /// New Virtual Mac form. There are as many as there is room for: capacity minus the virtual Macs that exist.
-    static let slotPrefix = "+new-"
-    static func isSlot(_ name: String) -> Bool { name.hasPrefix(slotPrefix) }
-    static func newSlot() -> String { slotPrefix + UUID().uuidString.prefix(8).lowercased() }
-    var freeSlots: Int { max(0, Self.capacity - machines.count) }
-
     enum State: Equatable {
-        /// A tab with no virtual Mac yet: it shows the New Virtual Mac form.
-        case empty
         case notInstalled, stopped, starting, running, paused, stopping
         /// Being made: downloading or installing macOS (New Virtual Mac).
         case installing
         /// Running in another Sparehost process (started by `sparehost start` before the app opened).
         case elsewhere
-        var isOn: Bool { ![.empty, .notInstalled, .stopped, .installing].contains(self) }
+        var isOn: Bool { ![.notInstalled, .stopped, .installing].contains(self) }
     }
 
     private(set) var store = Store()
@@ -112,20 +102,23 @@ final class MachineLibrary {
         var found = names.compactMap { try? store.load($0) }
         // A virtual Mac being made has no folder until its download finishes: it shows from the start.
         for job in installs.values where !found.contains(where: { $0.name == job.name }) { found.append(job.placeholder) }
+        for job in waitingJobs where !found.contains(where: { $0.name == job.name }) { found.append(job.placeholder) }
         found.sort { ($0.name == "default" ? 0 : 1, $0.name) < ($1.name == "default" ? 0 : 1, $1.name) }
         let lockedElsewhere = Set(found.map(\.name).filter { runtimes[$0] == nil && isLockedElsewhere($0) })
         let changed = found.map(\.name) != machines.map(\.name) || lockedElsewhere != elsewhere
             || zip(found, machines).contains { $0.displayName != $1.displayName || $0.installed != $1.installed || $0.osVersion != $1.osVersion }
+        let freedElsewhere = !elsewhere.subtracting(lockedElsewhere).isEmpty
         machines = found
         elsewhere = lockedElsewhere
         if changed { post(nil) }
+        // One running in another Sparehost process has stopped: a virtual Mac waiting for a free place can go.
+        if freedElsewhere, !waitingList.isEmpty { startWaiting() }
     }
 
     func machine(_ name: String) -> Machine? { machines.first { $0.name == name } }
     var installed: [Machine] { machines.filter(\.installed) }
 
     func state(_ name: String) -> State {
-        if Self.isSlot(name) { return .empty }
         if let runtime = runtimes[name] {
             if runtime.stopping { return .stopping }
             switch runtime.vm.state {
@@ -143,11 +136,117 @@ final class MachineLibrary {
 
     /// Virtual Macs on, here or in another Sparehost process: Apple counts them all.
     var onCount: Int { runtimes.count + elsewhere.subtracting(runtimes.keys).count }
+    /// Setups running now: installing macOS runs a virtual Mac, so each counts toward Apple's two.
+    var settingUpCount: Int { installs.values.filter(\.isRunning).count }
+    /// Starts asked for but not running yet (SparehostApp.start runs them a moment later): each holds a place already.
+    private var reserved: Set<String> = []
+    func reserve(_ name: String) { reserved.insert(name) }
+    func unreserve(_ name: String) { reserved.remove(name) }
+    /// Room to start (or set up) one more; `name`'s own reservation doesn't count against it.
+    func hasPlace(for name: String? = nil) -> Bool {
+        let held = reserved.subtracting(runtimes.keys).subtracting(elsewhere).subtracting(name.map { [$0] } ?? [])
+        return RunLimit.canStart(running: onCount + held.count, settingUp: settingUpCount)
+    }
+    var canStartAnother: Bool { hasPlace() }
 
-    /// The name a tab shows: its own name if it was given one, else its macOS ("macOS Tahoe"), else its folder name.
-    func title(_ name: String) -> String {
-        if Self.isSlot(name) { return MachineWindowController.slotTitle(name) }
-        return machine(name)?.title ?? name
+    /// The name a tab and card show: its own name if it was given one, else its macOS ("macOS Tahoe"), else its folder name.
+    func title(_ name: String) -> String { machine(name)?.title ?? name }
+
+    // MARK: Home: when each was last used, what it takes on disk, its last screen
+
+    /// Set when it starts and when it stops; Home shows the most recent first.
+    func lastUsed(_ name: String) -> Date? {
+        let seconds = SparehostPrefs.defaults.double(forKey: SparehostPrefs.key(name, "lastUsed"))
+        return seconds > 0 ? Date(timeIntervalSince1970: seconds) : nil
+    }
+    private func markUsed(_ name: String) {
+        SparehostPrefs.defaults.set(Date().timeIntervalSince1970, forKey: SparehostPrefs.key(name, "lastUsed"))
+    }
+    func made(_ name: String) -> Date? {
+        (try? store.directory(name).resourceValues(forKeys: [.creationDateKey]))?.creationDate
+    }
+
+    /// Space each virtual Mac takes (its folder's size on disk), measured by `measureSpace`.
+    private(set) var spaceUsed: [String: Int64] = [:]
+    func measureSpace() {
+        var sizes: [String: Int64] = [:]
+        for machine in machines { if let directory = try? store.directory(machine.name) { sizes[machine.name] = DiskSpace.used(folder: directory) } }
+        spaceUsed = sizes
+    }
+    var freeSpace: Int64 { DiskSpace.free(at: store.root) }
+
+    /// machines/<name>/thumbnail.png: its screen, taken every minute while it runs and as it is asked to shut down.
+    func thumbnailURL(_ name: String) -> URL? { try? store.directory(name).appendingPathComponent("thumbnail.png") }
+    private var thumbnailTimer: Timer?
+
+    /// Copies the picture its own screen view holds (ViewPicture, ScreenshotRule): since 1.0.2.3 that view gets the
+    /// virtual Mac's frames in any window, backstage included, so a card stays current while Home is in front.
+    /// Apple's screenshot call is never used (it stopped virtual Macs, 2026-12-11).
+    func captureThumbnail(_ name: String) {
+        guard let runtime = runtimes[name], !runtime.stopping, ScreenshotRule.direct(runtime.screen),
+              let url = thumbnailURL(name), let image = ViewPicture.take(runtime.view),
+              let data = Self.thumbnailPNG(image) else { return }
+        do { try data.write(to: url, options: .atomic) } catch { runtime.log("thumbnail: \(error.localizedDescription)"); return }
+        post(name)
+    }
+
+    /// 640 pixels wide is enough for a card, and keeps the file small.
+    private static func thumbnailPNG(_ image: CGImage) -> Data? {
+        let width = min(640, image.width)
+        let height = max(1, Int(Double(image.height) * Double(width) / Double(max(image.width, 1))))
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let small = context.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: small).representation(using: .png, properties: [:])
+    }
+
+    private func startThumbnailTimer() {
+        guard thumbnailTimer == nil else { return }
+        thumbnailTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                for name in self.runtimes.keys { self.captureThumbnail(name) }
+            }
+        }
+    }
+
+    // MARK: Waiting for a free place
+
+    /// Started (or set up) while two were running: each goes, in order, as soon as a place is free. Home shows them
+    /// as waiting, with Stop Waiting.
+    private struct Waiting { let name: String; let job: InstallJob?; var show = true }
+    private var waitingList: [Waiting] = []
+    func isWaiting(_ name: String) -> Bool { waitingList.contains { $0.name == name } }
+    var waitingJobs: [InstallJob] { waitingList.compactMap(\.job) }
+    /// `show` false: Start from Home, which runs it without leaving Home (Open shows its tab).
+    func startWhenFree(_ name: String, show: Bool = true) {
+        guard !isWaiting(name) else { return }
+        waitingList.append(Waiting(name: name, job: nil, show: show)); post(name)
+    }
+    func installWhenFree(_ job: InstallJob) {
+        guard !isWaiting(job.name) else { return }
+        waitingList.append(Waiting(name: job.name, job: job)); reload(); post(job.name)
+    }
+    func stopWaiting(_ name: String) {
+        guard isWaiting(name) else { return }
+        waitingList.removeAll { $0.name == name }; reload(); post(name)
+    }
+
+    func startWaiting() {
+        guard !quitting else { return }
+        // A virtual Mac deleted (or already started some other way) while it waited no longer waits.
+        waitingList.removeAll { $0.job == nil && (machine($0.name) == nil || state($0.name) != .stopped) }
+        while hasPlace(), !waitingList.isEmpty {
+            let next = waitingList.removeFirst()
+            if let job = next.job {
+                if installs[job.name] === job { retryInstall(job.name) } else { install(job) }
+            } else {
+                SparehostApp.shared.open(next.name, start: true, show: next.show)   // holds its place at once (reserve)
+            }
+            post(next.name)
+        }
     }
 
     // MARK: Start and stop
@@ -156,7 +255,7 @@ final class MachineLibrary {
         guard runtimes[name] == nil else { return }
         reload()
         if elsewhere.contains(name) { throw Failure("“\(title(name))” is already running in another Sparehost window.") }
-        guard onCount < Self.capacity else { throw TooMany() }
+        guard hasPlace(for: name) else { throw TooMany() }
         let machine = try store.load(name)
         guard machine.installed else { throw Failure("“\(title(name))” isn't set up yet.") }
         let directory = try store.directory(name)
@@ -176,6 +275,10 @@ final class MachineLibrary {
             throw error
         }
         post(name)
+        markUsed(name)
+        startThumbnailTimer()
+        // A first picture once it has had time to start up.
+        Task { @MainActor [weak self] in try? await Task.sleep(nanoseconds: 20_000_000_000); self?.captureThumbnail(name) }
         learnVersion(name, runtime: runtime)
     }
 
@@ -204,6 +307,7 @@ final class MachineLibrary {
     /// Asks the guest to shut down. A virtual Mac running in another Sparehost process is asked through its mailbox.
     func requestStop(_ name: String) async throws {
         if let runtime = runtimes[name] {
+            captureThumbnail(name)   // the screen as it was, for its card
             try runtime.requestStop()
             post(name)
         } else if elsewhere.contains(name) {
@@ -220,18 +324,23 @@ final class MachineLibrary {
         let name = runtime.name
         if runtimes[name] === runtime { runtimes[name] = nil }
         guard isApp else { exit(error == nil ? 0 : 1) }   // `sparehost start`: the process ends with its virtual Mac
+        markUsed(name)
+        if runtimes.isEmpty { thumbnailTimer?.invalidate(); thumbnailTimer = nil }
         post(name)
         if quitting {
             if runtimes.isEmpty { NSApp.terminate(nil) }
             return
         }
+        startWaiting()
         if let error {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "“\(title(name))” stopped unexpectedly"
             alert.informativeText = error.localizedDescription
-            if let window = MachineWindowController.containing(name)?.window { alert.beginSheetModal(for: window) }
-            else { alert.runModal() }
+            // Its tab has already gone: the sheet goes on Home, so the other virtual Mac's window keeps working.
+            if let window = MachineWindowController.containing(name)?.window ?? MachineWindowController.home?.window, window.isVisible {
+                alert.beginSheetModal(for: window)
+            } else { alert.runModal() }
         }
     }
 
@@ -241,9 +350,11 @@ final class MachineLibrary {
 
     // MARK: Making a virtual Mac
 
-    /// Starts making a virtual Mac (New Virtual Mac). Its tab shows the progress; when it is done it starts.
+    /// Starts making a virtual Mac (New Virtual Mac). Its card on Home shows the progress; when it is done it starts.
     func install(_ job: InstallJob) {
         guard installs[job.name] == nil else { return }
+        // Installing runs it: with two places taken, Home asks which one to shut down first.
+        guard canStartAnother else { SparehostApp.shared.askToFree(title: job.title, job: job); return }
         installs[job.name] = job
         SparehostPrefs.defaults.set(job.arguments, forKey: SparehostPrefs.key(job.name, "install"))
         job.onChange = { [weak self] in self?.post(job.name) }
@@ -255,11 +366,13 @@ final class MachineLibrary {
                 // `up` already deleted the installer, unless the user chose to keep it (--keep-installer).
                 reload()
                 post(job.name)
+                // It takes the place its setup held, before anything waiting.
                 SparehostApp.shared.open(job.name, start: true, show: true)
                 if SparehostPrefs.bool(vm: job.name, "setUpForMe", default: false) { FirstSetupJob.run(job.name) }
             } else {
                 post(job.name)
             }
+            self.startWaiting()   // anything still waiting goes if a place is free (a failed setup frees one)
         }
         reload()
         job.run(executable: executable, root: store.root)
@@ -280,6 +393,7 @@ final class MachineLibrary {
 
     func retryInstall(_ name: String) {
         guard let job = installs[name], !job.isRunning else { return }
+        guard canStartAnother else { SparehostApp.shared.askToFree(title: job.title, job: job); return }
         job.run(executable: executable, root: store.root)
         post(name)
     }
@@ -289,7 +403,7 @@ final class MachineLibrary {
     // MARK: Errors
 
     struct TooMany: LocalizedError {
-        var errorDescription: String? { "This Mac can run two virtual Macs at a time. Shut one down, then start this one." }
+        var errorDescription: String? { "A Mac runs two virtual Macs at a time. Shut one down, then start this one." }
     }
     /// Apple's own error when a third macOS virtual Mac starts: VZErrorDomain code 6, "virtual machine limit exceeded".
     static func isLimitError(_ error: Error) -> Bool {
@@ -381,14 +495,9 @@ final class MachineLibrary {
         } catch { try? box.respond(Reply(id: request.id, error: error.localizedDescription)) }
     }
 
-    // MARK: Windows remember their tabs
+    // MARK: What starts again
 
-    /// The tabs of each window, saved on every change, and the virtual Macs that were on when Quit was chosen.
-    var savedWindows: [[String]] {
-        get { SparehostPrefs.defaults.array(forKey: "windows") as? [[String]] ?? [] }
-        set { SparehostPrefs.defaults.set(newValue, forKey: "windows") }
-    }
-    var hasSavedWindows: Bool { SparehostPrefs.defaults.object(forKey: "windows") != nil }
+    /// The virtual Macs that were on when Quit was chosen: they start again at the next launch, each in its tab.
     var restartOnLaunch: [String] {
         get { SparehostPrefs.defaults.stringArray(forKey: "restartOnLaunch") ?? [] }
         set { SparehostPrefs.defaults.set(newValue, forKey: "restartOnLaunch") }

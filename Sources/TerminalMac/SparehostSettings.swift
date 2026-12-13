@@ -249,9 +249,9 @@ enum Companion {
 
 // MARK: - The Settings window
 
-// One Settings window with tabs, General | <virtual Mac 1> | <virtual Mac 2>, Apple's
-// toolbar-style tab view with grouped forms. Each virtual Mac has its own switches (vm.<name>.…). A switch that needs
-// the virtual Mac running is dimmed with the reason, instead of an alert.
+// The Settings window holds Sparehost's own settings (General). Each virtual Mac has its own switches (vm.<name>.…),
+// in a sheet from its card on Home or its tab (MachineSettingsSheet in HomeView.swift), Apple's grouped forms. A switch
+// that needs the virtual Mac running is dimmed with the reason, instead of an alert.
 
 @MainActor
 final class MachineSettingsModel: ObservableObject {
@@ -340,7 +340,7 @@ final class MachineSettingsModel: ObservableObject {
     func note(_ switchName: GuestSwitches.Name) -> String {
         if working == switchName, let text = outcome[switchName] { return text }
         if let text = outcome[switchName] { return text }
-        if !guestKnown, !guestNote.isEmpty { return guestNote }
+        // Why they can't change now is said once, under the group (1.1.0), not under every switch.
         return (guestKnown && guest.isOn(switchName) ? "On. " : "") + GuestSwitches.detail(switchName, guestKnown ? guest : nil)
     }
 
@@ -466,11 +466,15 @@ struct MachinePane: View {
                     }
                     .disabled(!model.canChange(switchName))
                 }
+            } footer: {
+                if !model.guestKnown, !model.guestNote.isEmpty {
+                    Label(model.guestNote, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+                }
             }
             Section {
                 Picker(selection: Binding(get: { model.sharp }, set: { model.setSharp($0) })) {
-                    Text("Sharp (Retina)").tag(true)
-                    Text("Standard").tag(false)
+                    Label("Sharp (Retina)", systemImage: "sparkles").tag(true)
+                    Label("Standard", systemImage: "rectangle").tag(false)
                 } label: {
                     Text("Screen")
                     Text(model.isOn ? "Shut it down to change this." : "Applies the next time it starts.")
@@ -672,7 +676,11 @@ struct GeneralPane: View {
             } header: {
                 Text("Installers")
             } footer: {
-                Text(model.installersFooter).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(model.installersFooter)
+                    // 1.1.0: the per-VM tabs moved to Home (one tab per virtual Mac doesn't fit many).
+                    Text("Each virtual Mac's own settings are on its card in Home: right-click it ▸ Settings….")
+                }.foregroundStyle(.secondary)
             }
         }
         .onAppear { model.reloadInstallers(); model.command = SparehostCommand.status; model.reloadUpdates() }
@@ -690,17 +698,15 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private let window: NSWindow
     private let tabs = NSTabViewController()
     private let general = GeneralSettingsModel()
-    private var models: [String: MachineSettingsModel] = [:]
-    private var names: [String] = []
     private var observer: NSObjectProtocol?
 
-    /// ⌘, and Machine ▸ Settings for “…”: opens on that virtual Mac's tab.
-    static func show(selecting name: String?) {
+    /// ⌘,: Sparehost's own settings. Each virtual Mac's are a sheet from its card on Home (or its tab's Machine menu):
+    /// since update 3 a Mac can keep any number, too many for a tab each here.
+    static func show() {
         if current == nil { current = SettingsWindow() }
         guard let current else { return }
         current.rebuild()
-        if let name, let index = current.names.firstIndex(of: name) { current.tabs.selectedTabViewItemIndex = index + 1 }
-        current.window.title = current.tabs.tabViewItems[max(0, current.tabs.selectedTabViewItemIndex)].label
+        current.window.title = "General"
         current.window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -731,32 +737,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         return controller
     }
 
-    /// One tab per virtual Mac, named as its tab is.
     private func rebuild() {
         general.reloadInstallers()   // a setup that finishes deletes or keeps its installer
         general.reloadSwitches()     // `sparehost set` may have changed one (SettingsCommands.swift)
-        let now = MachineLibrary.shared.machines.map(\.name)
-        if now != names {
-            let selected = tabs.selectedTabViewItemIndex
-            while tabs.tabViewItems.count > 1 { tabs.removeTabViewItem(tabs.tabViewItems[1]) }
-            for name in now {
-                let model = models[name] ?? MachineSettingsModel(name: name)
-                model.window = window
-                models[name] = model
-                let item = NSTabViewItem(viewController: hosting(MachinePane(model: model)))
-                item.image = NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: nil)
-                tabs.addTabViewItem(item)
-            }
-            models = models.filter { now.contains($0.key) }
-            names = now
-            tabs.selectedTabViewItemIndex = min(max(selected, 0), tabs.tabViewItems.count - 1)
-        }
-        for (index, name) in names.enumerated() {
-            models[name]?.reload()
-            let title = MachineLibrary.shared.title(name)
-            tabs.tabViewItems[index + 1].label = title
-            tabs.tabViewItems[index + 1].viewController?.title = title
-        }
     }
 
     func windowWillClose(_ notification: Notification) {

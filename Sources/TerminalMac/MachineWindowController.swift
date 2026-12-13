@@ -4,14 +4,14 @@ import Virtualization
 import TerminalMacCore
 import ClipboardSync
 
-// a window with one or two tabs, one per virtual Mac, in its title bar.
-// The title bar becomes tabs: each virtual Mac's name appears in its tab, with no app name in the title bar, and
-// both tabs can be detached to see both in two windows. Everything here is Apple's own: the tabs are a toolbar item group
-// (titles, select one), "+" a bordered toolbar button, the off screen SwiftUI's ContentUnavailableView with a glass
-// Start button, the close question an NSAlert sheet.
+// The main window: Home (every virtual Mac as a card, HomeView) behind a house button of its own at the left of the
+// title bar, kept apart from the tabs, then a tab for each running virtual Mac. A tab is there while its virtual Mac runs: shutting it down, from anywhere, closes the tab and
+// leaves Home. A tab dragged out becomes a window of its own, without Home, which closes with its last virtual Mac.
+// Everything here is Apple's own: the house and the tabs are toolbar item groups, the off screen SwiftUI's
+// ContentUnavailableView, the close question an NSAlert sheet.
 //
-// Each tab's virtual Mac keeps its own screen view (MachineRuntime.view). The window shows the front tab's view, or
-// the off screen; moving a tab to another window moves its view there, still running.
+// Each tab's virtual Mac keeps its own screen view (MachineRuntime.view). The window shows the front tab's view;
+// moving a tab to another window moves its view there, still running.
 
 // MARK: - The off screen
 
@@ -80,35 +80,28 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
             ?? all.first { $0.window?.isVisible == true } ?? all.first
     }
 
-    /// Each empty tab's New Virtual Mac form, kept while the tab exists (also when it moves to another window).
-    private static var forms: [String: (model: NewMachineModel, view: NSView)] = [:]
+    /// The window with Home (there is one at most; it can be closed and comes back from the Dock or the Window menu).
+    static var home: MachineWindowController? { all.first { $0.hasHome } }
+    /// Home's place in `selected`: "+" is never in a folder name, so it can't be a virtual Mac's.
+    static let homeID = "+home"
 
-    /// "Virtual Mac 1", "Virtual Mac 2": empty tabs are numbered after the virtual Macs that exist, in window order.
-    static func slotTitle(_ id: String) -> String {
-        let slots = all.flatMap(\.tabs).filter(MachineLibrary.isSlot)
-        guard let index = slots.firstIndex(of: id) else { return "Virtual Mac" }
-        return "Virtual Mac \(MachineLibrary.shared.machines.count + index + 1)"
-    }
-
-    /// File ▸ New Virtual Mac… and "+": an empty tab opens here while there is room for another; when every empty tab
-    /// is already showing, the first one comes forward.
-    static func showSlot(in preferred: MachineWindowController?) {
-        let shown = all.flatMap(\.tabs).filter(MachineLibrary.isSlot).count
-        guard shown < MachineLibrary.shared.freeSlots else {
-            if let owner = all.first(where: { $0.tabs.contains(where: MachineLibrary.isSlot) }),
-               let slot = owner.tabs.first(where: MachineLibrary.isSlot) { owner.select(slot); owner.showWindow(nil) }
-            return
-        }
-        let slot = MachineLibrary.newSlot()
-        if let preferred { preferred.add(slot); preferred.showWindow(nil) }
-        else { MachineWindowController(tabs: [slot]).showWindow(nil) }
-    }
-
+    nonisolated static let homeItemID = NSToolbarItem.Identifier("sparehost.home")
     nonisolated static let tabsID = NSToolbarItem.Identifier("sparehost.tabs")
-    nonisolated static let newID = NSToolbarItem.Identifier("sparehost.new")
+    /// Home's + (New Virtual Mac), at the trailing end, as Apple places a window's main action.
+    nonisolated static let newItemID = NSToolbarItem.Identifier("sparehost.new")
 
+    /// Home, behind the house button: only the main window has it.
+    let hasHome: Bool
+    /// The running virtual Macs' tabs, in order. Home is not one of them.
     private(set) var tabs: [String]
+    /// A tab's name, or `homeID`.
     private(set) var selected: String
+    var onHome: Bool { selected == Self.homeID }
+    /// The red button was pressed: the window closes once its virtual Macs have shut down.
+    private var closeWhenStopped = false
+    private(set) lazy var homeModel = HomeModel(owner: self)
+    private lazy var homeView = NSHostingView(rootView: HomeView(model: homeModel))
+    private weak var homeItem: NSToolbarItemGroup?
     /// Tabs whose virtual Mac is shutting down because the tab (or window) was closed: they go once it has stopped.
     private var closing: Set<String> = []
     private var starting: Set<String> = []
@@ -118,14 +111,15 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
     private(set) var bar: WindowToolbar!
     private weak var tabsItem: NSToolbarItemGroup?
     private lazy var gestures = TabGestures(owner: self)
-    private weak var plusItem: NSToolbarItem?
     private var observer: NSObjectProtocol?
     private var library: MachineLibrary { .shared }
 
-    init(tabs: [String], selected: String? = nil) {
-        precondition(!tabs.isEmpty)
+    /// `home`: the main window, with Home. Without it, a window of tabs (one dragged out).
+    init(tabs: [String], selected: String? = nil, home: Bool = false) {
+        precondition(!tabs.isEmpty || home)
+        hasHome = home
         self.tabs = tabs
-        let front = selected.flatMap { tabs.contains($0) ? $0 : nil } ?? tabs[0]
+        let front = selected.flatMap { tabs.contains($0) || (home && $0 == Self.homeID) ? $0 : nil } ?? (home ? Self.homeID : tabs[0])
         self.selected = front
         let size = Self.contentSize(for: front)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
@@ -133,13 +127,17 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         window.titleVisibility = .hidden          // the tabs are the title (no app name in the title bar)
         window.tabbingMode = .disallowed          // Apple's own tabs sit in a strip below; Sparehost's are in the bar
         window.isReleasedWhenClosed = false
+        // The Window menu has its own Home item; macOS's list of windows would name the main window "Home" again.
+        window.isExcludedFromWindowsMenu = home
         window.contentView = container
         super.init(window: window)
         window.delegate = self
         bar = WindowToolbar(window: window, view: nil, vmName: front, ownsToolbar: false) { [weak self] chord in
             self?.pressViaHelper(chord)
         }
-        let toolbar = NSToolbar(identifier: "sparehost.window")
+        // Its own name for each kind of window (windows that share a name share their toolbar's arrangement).
+        // "-2" since 1.1.0: a saved arrangement from before wouldn't show the new + (a saved toolbar keeps its items).
+        let toolbar = NSToolbar(identifier: home ? "sparehost.home-window-2" : "sparehost.tabs-window")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = true
@@ -157,6 +155,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
     required init?(coder: NSCoder) { nil }
 
     private static func contentSize(for name: String) -> NSSize {
+        if name == homeID { return NSSize(width: 1180, height: 760) }
         guard let machine = MachineLibrary.shared.machine(name) else { return NSSize(width: 1280, height: 800) }
         return NSSize(width: machine.width, height: machine.height)
     }
@@ -173,20 +172,27 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
     func tabLabel(_ name: String) -> String { "\u{2003}\(tabTitle(name))\u{2003}" }
 
     func select(_ name: String) {
-        guard tabs.contains(name) else { return }
+        guard tabs.contains(name) || (hasHome && name == Self.homeID) else { return }
         selected = name
         refresh()
     }
 
-    func add(_ name: String) {
-        if !tabs.contains(name) { tabs.append(name) }
-        select(name)
+    func showHome() { select(Self.homeID) }
+
+    /// Adds a tab (selected, unless `select` is false).
+    func add(_ name: String, select picking: Bool = true) {
+        if !tabs.contains(name) { tabs.append(name); closeWhenStopped = false }
+        if picking { select(name) } else { refresh() }
     }
 
+    /// View ▸ Show Next Tab / Previous Tab: Home first, then the tabs.
     func selectNext(_ step: Int) {
-        guard tabs.count > 1, let index = tabs.firstIndex(of: selected) else { return }
-        select(tabs[(index + step + tabs.count) % tabs.count])
+        let order = (hasHome ? [Self.homeID] : []) + tabs
+        guard order.count > 1, let index = order.firstIndex(of: selected) else { return }
+        select(order[(index + step + order.count) % order.count])
     }
+
+    @objc private func newPicked(_ sender: Any?) { showHome(); homeModel.newVirtualMac() }
 
     @objc private func tabPicked(_ sender: NSToolbarItemGroup) {
         let index = sender.selectedIndex
@@ -194,7 +200,10 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         select(tabs[index])
     }
 
-    /// Everything shown follows the library: tab titles, "+", the front tab's screen or off screen, the toolbar.
+    @objc private func homePicked(_ sender: Any?) { showHome() }
+
+    /// Everything shown follows the library: the tabs (one per running virtual Mac), Home or the front tab's screen,
+    /// the toolbar.
     func refresh() {
         // It shut down while the question was open: the question goes.
         if let sheet = slowStopSheet, let window, !tabs.contains(where: { library.state($0) == .stopping }) {
@@ -202,28 +211,36 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
             window.endSheet(sheet.window)
         }
         guard let window else { return }
-        // Tabs closed while their virtual Mac shut down go now; so do tabs of virtual Macs that were deleted.
-        for name in closing where !library.state(name).isOn { closing.remove(name); tabs.removeAll { $0 == name } }
-        // A deleted virtual Mac's tab becomes an empty one, ready to set up another (two tabs, each sets one up).
-        tabs = tabs.map { MachineLibrary.isSlot($0) || library.machine($0) != nil ? $0 : MachineLibrary.newSlot() }
-        // No more empty tabs than there is room for (a virtual Mac made from the command line takes one).
-        var room = library.freeSlots - Self.all.filter { $0 !== self }.flatMap(\.tabs).filter(MachineLibrary.isSlot).count
-        tabs = tabs.filter { name in
-            guard MachineLibrary.isSlot(name) else { return true }
-            room -= 1
-            return room >= 0
-        }
+        // A tab is there while its virtual Mac runs (or is starting): once it has stopped, from here, inside macOS or
+        // from the command line, its tab goes.
+        for name in closing where !library.state(name).isOn { closing.remove(name) }
+        tabs = tabs.filter { library.machine($0) != nil && (library.state($0).isOn || starting.contains($0)) }
         var seen = Set<String>()
         tabs = tabs.filter { seen.insert($0).inserted }
-        let shown = Set(Self.all.flatMap(\.tabs))
-        Self.forms = Self.forms.filter { shown.contains($0.key) }
-        guard !tabs.isEmpty else { window.close(); return }
-        if !tabs.contains(selected) { selected = tabs[0] }
+        // Every running virtual Mac has a tab: one started some other way (the command line) gets one in Home's window.
+        if Self.home === self {
+            for name in library.runtimes.keys.sorted() where Self.containing(name) == nil { tabs.append(name) }
+        }
+        if tabs.isEmpty, !hasHome || closeWhenStopped { window.close(); return }
+        if !onHome, !tabs.contains(selected) { selected = hasHome ? Self.homeID : tabs[0] }
+        refreshHomeItem()
         refreshTabsItem()
-        refreshPlus()
         refreshContent()
-        window.title = library.title(selected)
-        Self.saveLayout()
+        refreshVMButtons()
+        window.title = onHome ? "Home" : library.title(selected)
+    }
+
+    /// Sync clipboard and ‹ › ▦ act on a virtual Mac: Home has none, so they hide there.
+    private func refreshVMButtons() {
+        guard #available(macOS 15.0, *) else { return }
+        let vmItems = Set(bar.trailingItemIdentifiers).subtracting([.space, .flexibleSpace])
+        for item in window?.toolbar?.items ?? [] where vmItems.contains(item.itemIdentifier) { item.isHidden = onHome }
+        for item in window?.toolbar?.items ?? [] where item.itemIdentifier == Self.newItemID { item.isHidden = !onHome }
+    }
+
+    private func refreshHomeItem() {
+        guard let homeItem else { return }
+        homeItem.setSelected(onHome, at: 0)
     }
 
     private func refreshTabsItem() {
@@ -238,30 +255,36 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
                 return item
             }
         }
-        // One tab shows its name only: Apple draws a lone selected segment dimmed.
-        group.selectedIndex = tabs.count > 1 ? (tabs.firstIndex(of: selected) ?? 0) : -1
+        group.selectedIndex = tabSelection
+        if #available(macOS 15.0, *) { group.isHidden = tabs.isEmpty }
         // Drag-out and right-click go on the control AppKit makes for the group, once it is laid out.
         DispatchQueue.main.async { [weak self] in self?.gestures.attach() }
     }
 
-    private func refreshPlus() {
-        guard let plusItem else { return }
-        // "+" opens an empty tab: hidden while every free one is already showing.
-        let full = library.freeSlots <= Self.all.flatMap(\.tabs).filter(MachineLibrary.isSlot).count
-        if #available(macOS 15.0, *) { plusItem.isHidden = full } else { plusItem.isEnabled = !full }
+    /// The picked tab's place in the group; none on Home. A window without Home and one tab shows the name only
+    /// (Apple draws a lone selected segment dimmed).
+    private var tabSelection: Int {
+        guard let index = tabs.firstIndex(of: selected) else { return -1 }
+        return hasHome || tabs.count > 1 ? index : -1
     }
 
     private func refreshContent() {
+        if onHome {
+            bar.retarget(view: nil, sharp: false, clipboard: nil, vmName: nil)
+            show(homeView)
+            homeModel.reload()
+            return
+        }
         let name = selected
         let state = library.state(name)
         if let runtime = library.runtimes[name] {
             starting.remove(name)
             show(runtime.view)
+            showSetupBanner(FirstSetupJob.isRunning(name))
             bar.retarget(view: runtime.view, sharp: runtime.machine.displayScale == 2, clipboard: toggle(for: runtime), vmName: name)
             return
         }
         bar.retarget(view: nil, sharp: false, clipboard: nil, vmName: name)
-        if state == .empty { show(form(for: name)); return }
         stoppedModel.title = library.title(name)
         let version = library.machine(name)?.versionTitle
         stoppedModel.busy = starting.contains(name)
@@ -298,28 +321,17 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         show(stoppedView)
     }
 
-    /// The empty tab's form. Create turns the tab into the new virtual Mac's, in the same place.
-    private func form(for slot: String) -> NSView {
-        let heading = "Set up \(library.title(slot))"
-        if let existing = Self.forms[slot] {
-            if existing.model.heading != heading { existing.model.heading = heading }
-            existing.model.window = window
-            return existing.view
-        }
-        let model = NewMachineModel()
-        model.heading = heading
-        model.window = window
-        model.onCreate = { [weak self] job in
-            guard let self else { MachineLibrary.shared.install(job); return }
-            if let index = tabs.firstIndex(of: slot) { tabs[index] = job.name } else { tabs.append(job.name) }
-            selected = job.name
-            Self.forms[slot] = nil
-            MachineLibrary.shared.install(job)   // adds the new virtual Mac and refreshes every window
-        }
-        let view = NSHostingView(rootView: SlotView(model: model))
-        Self.forms[slot] = (model, view)
-        Task { @MainActor in await model.load() }
-        return view
+    /// Set it up for me (1.0.3) runs in the tab; this says so, over the top of its screen, until it is done (1.1.0).
+    /// It takes no clicks: the person can still click in the virtual Mac.
+    private lazy var setupBanner: NSView = PassThroughHostingView(rootView: SetupBanner())
+    private func showSetupBanner(_ on: Bool) {
+        guard on else { setupBanner.removeFromSuperview(); return }
+        guard setupBanner.superview !== container else { return }
+        let size = setupBanner.fittingSize
+        setupBanner.frame = NSRect(x: (container.bounds.width - size.width) / 2, y: container.bounds.height - size.height - 14,
+                                   width: size.width, height: size.height)
+        setupBanner.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin]
+        container.addSubview(setupBanner, positioned: .above, relativeTo: nil)
     }
 
     private func show(_ view: NSView) {
@@ -351,9 +363,12 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     // MARK: Start, close
 
+    /// Starts a virtual Mac in a tab of this window (its tab opens now and goes again if it can't start).
     func start(_ name: String) {
         guard library.runtimes[name] == nil, !starting.contains(name) else { return }
+        closeWhenStopped = false   // something new runs here: an earlier close no longer applies
         starting.insert(name)
+        if !tabs.contains(name) { tabs.append(name) }
         refresh()
         SparehostApp.shared.start(name) { [weak self] in self?.starting.remove(name); self?.refresh() }
     }
@@ -366,8 +381,9 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
     }
 
     /// Closing a tab shuts its virtual Mac down. The tab stays, showing the virtual Mac, until it has stopped, in
-    /// case it asks something first.
+    /// case it asks something first. On Home, ⌘W closes the window.
     func closeTab(_ name: String) {
+        if name == Self.homeID { window?.performClose(nil); return }
         let state = library.state(name)
         if state == .installing {
             guard library.installs[name]?.isRunning == true, let window else { remove(name); library.cancelInstall(name, remove: true); return }
@@ -391,7 +407,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
     private func remove(_ name: String) {
         tabs.removeAll { $0 == name }
         closing.remove(name)
-        if tabs.isEmpty { window?.close() } else { refresh() }
+        if tabs.isEmpty, !hasHome { window?.close() } else { refresh() }
     }
 
     private func shutDown(_ names: [String]) {
@@ -427,7 +443,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         }
     }
 
-    /// Machine ▸ Shut Down: the tab stays and shows Start once it has stopped.
+    /// Machine ▸ Shut Down and Home's Shut Down: its tab goes once it has stopped.
     func shutDownKeepingTab(_ name: String) {
         guard library.runtimes[name] != nil else { return }
         confirmShutDown([name]) { [weak self] in
@@ -464,8 +480,8 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         }
     }
 
-    func offerTurnOff(_ name: String, because error: Error, thenClose: Bool) {
-        guard let window else { return }
+    func offerTurnOff(_ name: String, because error: Error, thenClose: Bool, onCancel: (() -> Void)? = nil) {
+        guard let window else { onCancel?(); return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "“\(library.title(name))” can't be asked to shut down right now"
@@ -473,7 +489,11 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Turn Off")
         alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertSecondButtonReturn else { return }
+            guard response == .alertSecondButtonReturn else {
+                self?.closeWhenStopped = false   // the close was cancelled with it
+                onCancel?()
+                return
+            }
             if thenClose { self?.closing.insert(name) }
             Task { @MainActor in await MachineLibrary.shared.turnOff(name) }
         }
@@ -483,9 +503,9 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     /// Window ▸ Move Tab to New Window (and dragging a tab out): the tab's virtual Mac keeps running in its own window.
     func moveToNewWindow(_ name: String, topLeft: NSPoint? = nil) {
-        guard tabs.count > 1, tabs.contains(name) else { return }
+        guard tabs.contains(name), tabs.count > 1 || hasHome else { return }
         tabs.removeAll { $0 == name }
-        if selected == name { selected = tabs[0] }
+        if selected == name { selected = hasHome ? Self.homeID : tabs[0] }
         let other = MachineWindowController(tabs: [name])
         if let topLeft { other.window?.setFrameTopLeftPoint(topLeft) }
         else if let frame = window?.frame { other.window?.setFrameTopLeftPoint(NSPoint(x: frame.minX + 40, y: frame.maxY - 40)) }
@@ -495,20 +515,26 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         DispatchQueue.main.async { other.window?.makeKeyAndOrderFront(nil) }
     }
 
-    /// Window ▸ Merge All Windows: every tab comes into this window.
+    /// Window ▸ Merge All Windows: every tab comes into Home's window (or this one, if Home is closed).
     func mergeAll() {
-        for other in Self.all where other !== self {
-            for name in other.tabs where !tabs.contains(name) { tabs.append(name) }
+        let target = Self.home ?? self
+        for other in Self.all where other !== target {
+            for name in other.tabs where !target.tabs.contains(name) { target.tabs.append(name) }
             other.tabs = []
             other.window?.close()
         }
-        refresh()
+        target.refresh()
+        target.showWindow(nil)
     }
 
     // MARK: Toolbar
 
     nonisolated func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        MainActor.assumeIsolated { [Self.tabsID, Self.newID, .flexibleSpace] + bar.trailingItemIdentifiers }
+        MainActor.assumeIsolated {
+            // A space keeps the house's capsule apart from the tabs'.
+            (hasHome ? [Self.homeItemID, .space] : []) + [Self.tabsID, .flexibleSpace] + bar.trailingItemIdentifiers
+                + (hasHome ? [Self.newItemID] : [])
+        }
     }
     nonisolated func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [.space, .flexibleSpace]
@@ -528,20 +554,33 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
             group.paletteLabel = "Tabs"
             group.autovalidates = false
             group.subitems.forEach { $0.autovalidates = false }
-            group.selectedIndex = tabs.count > 1 ? (tabs.firstIndex(of: selected) ?? 0) : -1
+            group.selectedIndex = tabSelection
+            if #available(macOS 15.0, *) { group.isHidden = tabs.isEmpty }
             tabsItem = group
             return group
-        case Self.newID:
+        case Self.newItemID:
             let item = NSToolbarItem(itemIdentifier: id)
             item.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "New Virtual Mac")
             item.label = "New Virtual Mac"
-            item.toolTip = "New Virtual Mac"
-            item.isBordered = true
-            item.target = SparehostApp.shared
-            item.action = #selector(SparehostApp.newVirtualMachine(_:))
-            plusItem = item
-            refreshPlus()
+            item.paletteLabel = "New Virtual Mac"
+            item.toolTip = "Make a new virtual Mac"
+            item.isBordered = false
+            item.target = self
+            item.action = #selector(newPicked(_:))
+            if #available(macOS 15.0, *) { item.isHidden = !onHome }
             return item
+        case Self.homeItemID:
+            let house = NSImage(systemSymbolName: "house.fill", accessibilityDescription: "Home")!
+            let group = NSToolbarItemGroup(itemIdentifier: id, images: [house], selectionMode: .selectAny, labels: ["Home"],
+                                           target: self, action: #selector(homePicked(_:)))
+            group.label = "Home"
+            group.paletteLabel = "Home"
+            group.toolTip = "Home"
+            group.autovalidates = false
+            group.subitems.forEach { $0.autovalidates = false }
+            group.setSelected(onHome, at: 0)
+            homeItem = group
+            return group
         default:
             return bar.makeItem(id)
         }
@@ -557,16 +596,19 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     // MARK: Window
 
-    /// The close button closes the window's tabs: their virtual Macs shut down first.
+    /// The close button closes the window: its virtual Macs shut down first, then it goes. Sparehost stays open
+    /// (the Dock icon brings Home back).
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         let on = tabs.filter { library.state($0).isOn && library.state($0) != .elsewhere && !closing.contains($0) }
         guard !on.isEmpty else {
             if closing.isEmpty { return true }
+            closeWhenStopped = true
             return false   // still shutting down: the window goes when they have stopped
         }
         confirmShutDown(on) { [weak self] in
             guard let self else { return }
             tabs.removeAll { !on.contains($0) && !self.closing.contains($0) }
+            closeWhenStopped = true
             shutDown(on)
         }
         return false
@@ -577,7 +619,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         gestures.detach()
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
-        Self.saveLayout()
+        if hasHome { homeModel.closeSheets() }
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -589,9 +631,27 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
     func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []) -> NSApplication.PresentationOptions {
         bar.fullScreenOptions(proposedOptions)
     }
+}
 
-    static func saveLayout() {
-        guard MachineLibrary.shared.isApp, !MachineLibrary.shared.quitting else { return }
-        MachineLibrary.shared.savedWindows = all.map(\.tabs).filter { !$0.isEmpty }
+
+/// A hosting view that lets every click through to what is under it.
+final class PassThroughHostingView<Content: View>: NSHostingView<Content> {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// The note over a virtual Mac that Sparehost is setting up (Set it up for me).
+struct SetupBanner: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text("Setting up this Mac for you…").font(.callout.weight(.medium))
+        }
+        .padding(.horizontal, 14).padding(.vertical, 9)
+        // A material, not glass: it sits over content (the virtual Mac's screen), and stays readable on any picture.
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5) }
+        .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
+        .padding(6)
+        .fixedSize()
     }
 }

@@ -69,6 +69,8 @@ public struct ResourcePlan: Equatable, Sendable {
     public let memory: MemoryStatus
     public let disk: DiskStatus
     public let freeDiskBytes: Int64
+    /// The restore image still to download (0 when it is already on this Mac).
+    public let downloadBytes: Int64
     public var memoryBytes: UInt64 { UInt64(memoryGiB) * UInt64(Self.bytesPerGiB) }
 
     /// - Parameters:
@@ -110,16 +112,25 @@ public struct ResourcePlan: Equatable, Sendable {
         // Disk.
         diskGiB = Self.virtualDiskGiB
         self.freeDiskBytes = freeDiskBytes
+        self.downloadBytes = max(downloadBytes, 0)
+        disk = Self.diskStatus(freeDiskBytes: freeDiskBytes, downloadBytes: downloadBytes)
+    }
+
+    /// The one disk rule for a new virtual Mac, shared by the app's New Virtual Mac form and the command line's
+    /// `create` and `up`: disk space is the only limit on how many virtual Macs a Mac keeps.
+    public static func diskStatus(freeDiskBytes: Int64, downloadBytes: Int64) -> DiskStatus {
         let download = max(downloadBytes, 0)
-        let minimumFree = download + Int64(Self.minimumHeadroomGiB) * Self.bytesPerGiB
-        let comfortableFree = download + Int64(Self.comfortableHeadroomGiB) * Self.bytesPerGiB
-        if freeDiskBytes < minimumFree {
-            disk = .notEnoughDisk(missingBytes: minimumFree - freeDiskBytes)
-        } else if freeDiskBytes < comfortableFree {
-            disk = .low(missingBytes: comfortableFree - freeDiskBytes)
-        } else {
-            disk = .ok
-        }
+        let minimumFree = download + Int64(minimumHeadroomGiB) * bytesPerGiB
+        let comfortableFree = download + Int64(comfortableHeadroomGiB) * bytesPerGiB
+        if freeDiskBytes < minimumFree { return .notEnoughDisk(missingBytes: minimumFree - freeDiskBytes) }
+        if freeDiskBytes < comfortableFree { return .low(missingBytes: comfortableFree - freeDiskBytes) }
+        return .ok
+    }
+
+    /// The command line's refusal when the disk can't hold another virtual Mac; nil when it can.
+    public static func diskRefusal(freeDiskBytes: Int64, downloadBytes: Int64) -> String? {
+        guard case .notEnoughDisk(let missing) = diskStatus(freeDiskBytes: freeDiskBytes, downloadBytes: downloadBytes) else { return nil }
+        return "Not enough disk space for another virtual Mac: \(gb(freeDiskBytes, roundUp: false)) GB free; free at least \(gb(missing, roundUp: true)) GB more."
     }
 
     /// "4 GB memory, 2 cores, up to 64 GB disk. 52 GB free on this Mac."
@@ -128,13 +139,58 @@ public struct ResourcePlan: Equatable, Sendable {
         return "\(memoryGiB) GB memory, \(cores) \(coreWord), up to \(diskGiB) GB disk. \(Self.gb(freeDiskBytes, roundUp: false)) GB free on this Mac."
     }
 
+    /// New Virtual Mac's space line (1.1.0, Home): "Needs about 33 GB free to start · 158 GB free on this Mac".
+    public var spaceLine: String {
+        let needed = downloadBytes + Int64(Self.minimumHeadroomGiB) * Self.bytesPerGiB
+        return "Needs about \(Self.gb(needed, roundUp: true)) GB free to start · \(Self.gb(freeDiskBytes, roundUp: false)) GB free on this Mac"
+    }
+
+    /// What it takes to start: the download (if any) and the room macOS needs to install and run.
+    public var neededBytes: Int64 { downloadBytes + Int64(Self.minimumHeadroomGiB) * Self.bytesPerGiB }
+
+    /// New Virtual Mac's disk line since the 1.1.0 redesign: "Needs 35 GB · 158 GB available".
+    public var needLine: String {
+        "Needs \(Self.gb(neededBytes, roundUp: true)) GB · \(Self.gb(freeDiskBytes, roundUp: false)) GB available"
+    }
+
+    /// How much of the free space it takes, 0 to 1 (the sheet's level meter).
+    public var spaceFraction: Double { freeDiskBytes > 0 ? min(1, Double(neededBytes) / Double(freeDiskBytes)) : 1 }
+
+    /// One short line under the meter, only when space is low or too little; nil when there is plenty.
+    public var diskWarning: String? {
+        switch disk {
+        case .ok: return nil
+        case .low(let missing): return "Free about \(Self.gb(missing, roundUp: true)) GB more to be comfortable."
+        case .notEnoughDisk(let missing): return "Free at least \(Self.gb(missing, roundUp: true)) GB more to make it."
+        }
+    }
+
+    /// One short line about memory, only when it is tight or too little; nil otherwise.
+    public var memoryWarning: String? {
+        switch memory {
+        case .ok: return nil
+        case .tight: return "Memory is tight: it gets \(memoryGiB) GB so this Mac keeps enough."
+        case .overBudget: return "Memory is tight: with two running, this Mac may slow down."
+        case .notEnoughMemory: return "This Mac has too little memory for this macOS."
+        }
+    }
+
+    /// One word for the space line: Enough, Low or Not enough.
+    public var spaceWord: String {
+        switch disk {
+        case .ok: return "Enough"
+        case .low: return "Low"
+        case .notEnoughDisk: return "Not enough"
+        }
+    }
+
     /// Short reasons for the sheet to show under the summary; empty when everything fits.
     public var notes: [String] {
         var notes: [String] = []
         switch memory {
         case .ok: break
         case .tight: notes.append("Memory is tight: this virtual Mac gets \(memoryGiB) GB so your Mac keeps enough for itself and the other virtual Macs.")
-        case .overBudget: notes.append("Memory is tight: this virtual Mac gets the \(memoryGiB) GB this macOS needs. With both running, your Mac may slow down; shut one down when you don't need it.")
+        case .overBudget: notes.append("Memory is tight: this virtual Mac gets the \(memoryGiB) GB this macOS needs. With two running, your Mac may slow down; shut one down when you don't need it.")
         case .notEnoughMemory: notes.append("Not enough memory: this Mac has too little memory for the \(memoryGiB) GB this macOS needs.")
         }
         switch disk {

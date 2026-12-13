@@ -33,5 +33,9 @@ SWIFT
   echo 'for f in failures { print("FAIL " + f) }'
   echo 'exit(failures.isEmpty ? 0 : 1)'
 } > "$WORK/Sources/Runner/main.swift"
-swift build --package-path "$WORK" --scratch-path "$WORK/.build" 2>&1 | grep -E "error|warning: unre|Compiling|Build complete" | grep -v Compiling || true
+# A build error fails the run (an old Runner must never stand in for new tests).
+if ! swift build --package-path "$WORK" --scratch-path "$WORK/.build" > "$WORK/build.log" 2>&1; then
+  grep -E "error" "$WORK/build.log" | head -20; echo "The tests didn't build." >&2; exit 1
+fi
+grep -E "warning: unre|Build complete" "$WORK/build.log" || true
 "$WORK/.build/debug/Runner"

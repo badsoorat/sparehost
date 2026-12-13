@@ -3,7 +3,7 @@ import Foundation
 /// the macOS installers (Apple restore images) Sparehost downloaded, in `<root>/cache`.
 /// The user chooses whether to keep a downloaded installer or delete it from the app: `up` deletes the installer once macOS is installed unless `--keep-installer`, and
 /// Settings ▸ General lists what is kept (or half downloaded) with a Delete button. A file the user picked with
-/// "Use a File…" lives elsewhere and is never listed or deleted.
+/// "Choose Restore File…" lives elsewhere and is never listed or deleted.
 public struct InstallerCache {
     public struct Item: Equatable, Identifiable {
         public let build: String

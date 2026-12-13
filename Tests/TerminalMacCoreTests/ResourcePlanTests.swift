@@ -75,6 +75,18 @@ final class ResourcePlanTests: XCTestCase {
         let plan = ResourcePlan(hostMemoryBytes: UInt64(16 * gib), hostCores: 10, major: 14, minimumMemoryBytes: UInt64(4 * gib),
                                 minimumCores: 2, freeDiskBytes: 52_900_000_000)
         XCTAssertEqual(plan.summary, "4 GB memory, 2 cores, up to 64 GB disk. 52 GB free on this Mac.")
+        XCTAssertEqual(plan.spaceWord, "Enough")
+        // 18 GB to download + 15 GiB (16.1 GB) of room = 34.1 GB, said as "about 35".
+        let line = ResourcePlan(hostMemoryBytes: UInt64(16 * gib), hostCores: 8, major: 26, minimumMemoryBytes: UInt64(4 * gib),
+                                minimumCores: 2, freeDiskBytes: 158_000_000_000, downloadBytes: 18_000_000_000)
+        XCTAssertEqual(line.spaceLine, "Needs about 35 GB free to start · 158 GB free on this Mac")
+        XCTAssertEqual(line.needLine, "Needs 35 GB · 158 GB available")
+        XCTAssertNil(line.diskWarning)
+        XCTAssertTrue(abs(line.spaceFraction - 34.1 / 158) < 0.01, "about a fifth of what is free")
+        XCTAssertEqual(self.plan(major: 15, freeGiB: 35, downloadGiB: 15).diskWarning, "Free about 6 GB more to be comfortable.")
+        XCTAssertEqual(self.plan(major: 15, freeGiB: 25, downloadGiB: 15).diskWarning?.hasPrefix("Free at least"), true)
+        XCTAssertEqual(self.plan(major: 15, freeGiB: 35, downloadGiB: 15).spaceWord, "Low")
+        XCTAssertEqual(self.plan(major: 15, freeGiB: 25, downloadGiB: 15).spaceWord, "Not enough")
         XCTAssertEqual(plan.memoryBytes, UInt64(4 * gib))
         XCTAssertTrue(plan.notes.isEmpty)
         let oneCore = ResourcePlan(hostMemoryBytes: UInt64(16 * gib), hostCores: 2, major: 14, minimumMemoryBytes: UInt64(4 * gib),

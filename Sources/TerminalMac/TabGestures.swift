@@ -71,7 +71,7 @@ final class TabGestures: NSObject, NSMenuDelegate {
             NSMenu.popUpContextMenu(menu, with: event, for: control)
             return true
         }
-        guard owner.tabs.count > 1 else { return false }
+        guard owner.tabs.count > 1 || owner.hasHome else { return false }
         // A press picks the tab at once, as in Safari; pulling it out of the title bar makes it its own window.
         owner.select(name)
         guard let window = control.window else { return true }
@@ -188,26 +188,29 @@ final class TabGestures: NSObject, NSMenuDelegate {
         guard let owner else { return }
         let library = MachineLibrary.shared
         let title = library.title(name)
-        func add(_ text: String, _ action: Selector, enabled: Bool = true) {
+        func add(_ text: String, _ action: Selector, symbol: String, enabled: Bool = true) {
             let item = NSMenuItem(title: text, action: enabled ? action : nil, keyEquivalent: "")
             item.target = self
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             menu.addItem(item)
         }
-        add("Move Tab to New Window", #selector(moveOut), enabled: owner.tabs.count > 1)
+        add("Move Tab to New Window", #selector(moveOut), symbol: "macwindow.badge.plus", enabled: owner.tabs.count > 1 || owner.hasHome)
         menu.addItem(.separator())
-        if MachineLibrary.isSlot(name) { add("Close Tab", #selector(closeTab)); return }   // an empty tab: nothing to start or name yet
-        if library.state(name).isOn { add("Shut Down “\(title)”…", #selector(shutDown)) }
-        else { add("Start “\(title)”", #selector(start), enabled: library.state(name) == .stopped) }
-        add("Settings for “\(title)”…", #selector(settings))
-        add("Rename…", #selector(rename))
+        if library.state(name).isOn { add("Shut Down “\(title)”…", #selector(shutDown), symbol: "power") }
+        else { add("Start “\(title)”", #selector(start), symbol: "play", enabled: library.state(name) == .stopped) }
+        add("Settings for “\(title)”…", #selector(settings), symbol: "gearshape")
+        add("Rename…", #selector(rename), symbol: "pencil")
         menu.addItem(.separator())
-        add("Close Tab", #selector(closeTab))
+        add("Close Tab", #selector(closeTab), symbol: "xmark")
     }
 
     @objc private func moveOut() { if let menuTab { owner?.moveToNewWindow(menuTab) } }
     @objc private func start() { if let menuTab { owner?.select(menuTab); owner?.start(menuTab) } }
     @objc private func shutDown() { if let menuTab { owner?.select(menuTab); owner?.shutDownKeepingTab(menuTab) } }
-    @objc private func settings() { if let menuTab { SettingsWindow.show(selecting: menuTab) } }
+    @objc private func settings() {
+        guard let menuTab, let window = owner?.window, window.attachedSheet == nil else { return }
+        MachineSettingsSheet.show(menuTab, on: window)
+    }
     @objc private func rename() { if let menuTab, let window = owner?.window { MachineEditing.rename(menuTab, on: window) } }
     @objc private func closeTab() { if let menuTab { owner?.closeTab(menuTab) } }
 }

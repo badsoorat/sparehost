@@ -1,29 +1,34 @@
-Sparehost __VERSION__: virtual Macs in a window, one tab each.
+Sparehost __VERSION__: your virtual Macs on Home, and each one running in its own tab.
 
 Install
 1. Drag Sparehost onto Applications.
 2. Open Sparehost from Applications.
    If macOS says it can't check Sparehost: open System Settings, then Privacy & Security, scroll down and click
    Open Anyway. You do this once per Mac. (Sparehost is signed on the Mac that built it, not by Apple.)
-3. Sparehost opens with two tabs, Virtual Mac 1 and Virtual Mac 2: one for each virtual Mac this Mac can run.
-   In a tab, pick the macOS you want (Apple's newest is at the top) and click Create. Sparehost downloads it from
-   Apple (several GB) and installs it in that tab. Then finish macOS's own setup inside it and sign in.
+3. Sparehost opens on Home. Click New Virtual Mac, pick the macOS you want (Apple's newest is at the top) and
+   click Create. Sparehost downloads it from Apple (several GB) and installs it; its card shows how far it has got.
+   Then it starts in a tab: finish macOS's own setup inside it and sign in.
 
 Needs: a Mac with Apple silicon (M1 or later), macOS 14 or later, room for the download, and a virtual disk
 that can grow to 64 GB.
 
-Two virtual Macs
-- Each empty tab sets one up: pick any macOS from 12 Monterey to the newest your Mac runs. Sparehost downloads it
-  from Apple and sizes its memory, cores and disk for that macOS. Both tabs can set up at the same time. Apple lets
-  a Mac run two virtual Macs at a time, so Sparehost keeps two at most. Closed an empty tab? File > New Virtual
-  Mac... (or + next to the tabs) opens it again.
-- Each virtual Mac has its own tab, named after it. Drag a tab down out of the title bar to see both side by side;
-  Window > Merge All Windows puts them back together.
-- Closing a tab shuts that virtual Mac down. Quit Sparehost shuts them all down; they start again next time.
-- Machine menu: start, shut down, rename or delete the front virtual Mac. Delete moves its disk to the Trash,
-  and its tab becomes an empty one, ready to set up another.
+Virtual Macs
+- Home (the house button, or Window > Home) shows every virtual Mac as a card: its last screen, its macOS, the
+  space it takes and whether it runs. Sort them by last used, name or size. Keep as many as your disk holds; New
+  Virtual Mac (the + on Home, or File > New Virtual Mac...) says when there isn't room. Pick any macOS from 12 Monterey to
+  the newest your Mac runs; Sparehost sizes its memory, cores and disk for that macOS.
+- Double-click a card to open it in a tab; Start (on the card, or Space) runs it and keeps you on Home. Arrow keys
+  pick a card, Return opens it. Apple lets a Mac run two virtual Macs at a time, and setting one up
+  counts: start a third and Sparehost asks which one to shut down, then starts it by itself.
+- Right-click a card, click its ..., or use the Virtual Mac menu to start or shut it down, rename it, change its settings, show it in Finder or move it to the
+  Trash (its space comes back when you empty the Trash).
+- Each running virtual Mac has its own tab, named after it. Drag a tab down out of the title bar to see two side by
+  side; Window > Merge All Windows puts them back together.
+- Closing a tab shuts that virtual Mac down. Once it is off (also when you shut macOS down inside it), its tab
+  closes and you are back on Home. Quit Sparehost shuts them all down; they start again next time.
 
-Settings (Sparehost > Settings...): one tab for Sparehost and one per virtual Mac.
+Settings (Sparehost > Settings...): Sparehost's own. A virtual Mac's own settings: right-click its card >
+Settings..., or Machine > Settings for ... in its tab.
 
 macOS installers: the macOS download is only needed to install, so Sparehost deletes it afterwards. To keep it,
 tick "Keep the installer after setup" when you set up a virtual Mac; the next one with the same macOS then skips

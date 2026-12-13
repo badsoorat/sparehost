@@ -52,8 +52,14 @@ final class CLI {
             let directory = store.root.appendingPathComponent("machines")
             let urls = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
             let machines = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap { try? store.load($0.lastPathComponent) }
-            let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            print(String(decoding: try encoder.encode(machines), as: UTF8.self))
+            // Each with the space it takes on disk (its disk image is sparse: this is what it really uses).
+            var list: [Any] = []
+            for machine in machines {
+                guard var entry = try JSONSerialization.jsonObject(with: JSONEncoder().encode(machine)) as? [String: Any] else { continue }
+                if let folder = try? store.directory(machine.name) { entry["spaceUsedBytes"] = DiskSpace.used(folder: folder) }
+                list.append(entry)
+            }
+            print(String(decoding: try JSONSerialization.data(withJSONObject: list, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self))
         case "start":
             let args = try Arguments(tail, flags: ["window"])
             let name = try args.machineName(default: store.defaultName)

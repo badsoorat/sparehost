@@ -35,6 +35,9 @@ enum VirtualMachines {
             network.attachment = VZNATNetworkDeviceAttachment()
             config.networkDevices = [network]
         }
+        // 1.1.0: made here too, not only at install, so a virtual Mac copied without it still starts (Apple refuses
+        // a shared folder that doesn't exist: "A directory sharing device configuration is invalid").
+        try? FileManager.default.createDirectory(at: directory.appendingPathComponent("exchange"), withIntermediateDirectories: true)
         var shares: [String: VZSharedDirectory] = ["control": VZSharedDirectory(url: directory.appendingPathComponent("exchange"), readOnly: false)]
         if let tools { shares["tools"] = VZSharedDirectory(url: tools, readOnly: true) }
         let filesystem = VZVirtioFileSystemDeviceConfiguration(tag: VZVirtioFileSystemDeviceConfiguration.macOSGuestAutomountTag)
@@ -64,6 +67,8 @@ enum VirtualMachines {
             try await install(partial, at: directory, imageURL: imageURL, store: store)
             return
         }
+        // Only disk space limits how many virtual Macs a Mac keeps (the same rule as the app's New Virtual Mac form).
+        if let refusal = ResourcePlan.diskRefusal(freeDiskBytes: DiskSpace.free(at: store.root), downloadBytes: 0) { throw Failure(refusal) }
         let minMemory = Int((requirements.minimumSupportedMemorySize + 1_073_741_823) / 1_073_741_824)
         let fit = args.flags.contains("fit")   // Sparehost 2.0's sheet: raise to the image's minimum rather than refuse
         let cpu = try args.integer("cpus", default: max(requirements.minimumSupportedCPUCount, min(4, ProcessInfo.processInfo.activeProcessorCount / 2)), range: (fit ? 1 : requirements.minimumSupportedCPUCount)...VZVirtualMachineConfiguration.maximumAllowedCPUCount)

@@ -5,17 +5,14 @@ import UniformTypeIdentifiers
 import Virtualization
 import TerminalMacCore
 
-// File ▸ New Virtual Mac… and "+". The user can create several virtual Macs with any macOS they want: the list comes from ipsw.me (Apple's virtual Mac model,
+// File ▸ New Virtual Mac… and Home's New card. The user can create as many virtual Macs as the disk holds, with any macOS they want: the list comes from ipsw.me (Apple's virtual Mac model,
 // VirtualMac2,1), the files only from Apple's own servers (RestoreCatalog), Apple's newest for this Mac first
 // ("Recommended", also the fallback when the list can't be read). Memory and cores come from ResourcePlan, sized per
 // macOS version; the sheet shows one line about them, no number pickers.
 //
-// The new virtual Mac gets its tab at once. Its download and install run there, in a child process (`sparehost up NAME
-// --install-only`, the same as the first-run setup), so the other tab keeps working.
-//
-// Since 2026-12-10 (night) the form is not a sheet: it fills each empty tab, so a fresh install opens with two empty
-// tabs, each leading the user to set one up. The 1.x
-// "Set up your virtual Mac" window, which downloaded Apple's newest with no choice, is gone.
+// The new virtual Mac gets its card on Home at once. Its download and install run in a child process (`sparehost up
+// NAME --install-only`, the same as the first-run setup), so everything else keeps working; when it is done it starts
+// in a tab. Since update 3 (Home) the form is a sheet over Home again.
 
 // MARK: - A virtual Mac being made
 
@@ -135,11 +132,12 @@ final class NewMachineModel: ObservableObject {
     }
     @Published var name = ""
     @Published var listNote: String?
-    /// "Set up Virtual Mac 1": the empty tab's own name.
     @Published var heading = "New Virtual Mac"
     var nameEdited = false
-    /// The tab replaces itself with the new virtual Mac, then Sparehost makes it (MachineLibrary.install).
+    /// Home makes it (MachineLibrary.install), or waits for a free place first.
     var onCreate: (InstallJob) -> Void = { MachineLibrary.shared.install($0) }
+    /// The sheet's Cancel; no Cancel button without it.
+    var onCancel: (() -> Void)?
     weak var window: NSWindow?
     private var library: MachineLibrary { .shared }
     private var watching: AnyCancellable?
@@ -161,15 +159,15 @@ final class NewMachineModel: ObservableObject {
 
     var keepNote: String {
         guard let selected else { return "" }
-        if installerIsKept { return "It's already on this Mac, so nothing downloads this time. Turn this off to delete it after setup." }
+        if installerIsKept { return "Already on this Mac: nothing downloads." }
         let size = Self.gb(selected.sizeBytes)
-        return (size.isEmpty ? "Several GB. " : "\(size). ") + "Skips the download when you make another \(selected.short) virtual Mac. Settings ▸ General ▸ Installers can delete it later."
+        return (size.isEmpty ? "" : "\(size). ") + "Skips the download next time."
     }
 
+    /// "macOS Tahoe", then "macOS Tahoe 2", "macOS Tahoe 3"…
     var defaultName: String {
         guard let selected else { return "" }
-        let taken = Set(library.machines.map(\.title))
-        return taken.contains(selected.short) ? "\(selected.short) 2" : selected.short
+        return NameMaker.unique(selected.short, taken: Set(library.machines.map(\.title)))
     }
 
     func load() async {
@@ -178,7 +176,7 @@ final class NewMachineModel: ObservableObject {
         let cap = apple.map { MacOSVersion($0.operatingSystemVersion) } ?? MacOSVersion(ProcessInfo.processInfo.operatingSystemVersion)
         var catalog: RestoreCatalog?
         do { catalog = try await RestoreCatalog.fetch(appleNewest: cap) }
-        catch { listNote = "Only Apple's newest is listed: the list of older versions couldn't be read (\(error.localizedDescription))."; stderr("new: catalog: \(error.localizedDescription)") }
+        catch { listNote = "Only Apple's newest is listed: the other versions couldn't be read."; stderr("new: catalog: \(error.localizedDescription)") }
         var list: [Choice] = []
         if let apple {
             let version = MacOSVersion(apple.operatingSystemVersion)
@@ -199,13 +197,27 @@ final class NewMachineModel: ObservableObject {
         choices = list
         all = (catalog?.all ?? []).filter { entry in !list.contains { $0.id == entry.build } }.map(choice)
         if pick == nil { pick = list.first?.id }
-        if list.isEmpty { listNote = "Sparehost couldn't reach Apple to list macOS versions. Check the internet connection, or use a restore file on this Mac." }
+        if list.isEmpty { listNote = "Sparehost couldn't reach Apple. Check the internet connection, or choose a restore file." }
         loading = false
     }
 
     static func gb(_ bytes: Int64) -> String { bytes > 0 ? "\(Int((Double(bytes) / 1e9).rounded())) GB" : "" }
 
-    /// "Use a File…": a restore image (.ipsw) already on this Mac; Apple's framework says if this Mac can run it.
+    /// A version picked from Older Versions, shown in the pop-up's main list while it is picked.
+    private var promoted: Choice?
+
+    /// Picks a version; one from Older Versions moves up into the pop-up's main list, so the pop-up can show it.
+    func choose(_ id: String) {
+        if let index = all.firstIndex(where: { $0.id == id }) {
+            if let old = promoted { choices.removeAll { $0.id == old.id }; all.insert(old, at: 0) }
+            let choice = all.remove(at: index)
+            choices.append(choice)
+            promoted = choice
+        }
+        pick = id
+    }
+
+    /// "Choose Restore File…": a restore image (.ipsw) already on this Mac; Apple's framework says if this Mac can run it.
     func useFile() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "ipsw") ?? .data]
@@ -249,7 +261,8 @@ final class NewMachineModel: ObservableObject {
         let cached = FileManager.default.fileExists(atPath: root.appendingPathComponent("cache/macOS-\(selected.build).ipsw").path)
         return ResourcePlan(hostMemoryBytes: ProcessInfo.processInfo.physicalMemory, hostCores: ProcessInfo.processInfo.activeProcessorCount,
                             major: selected.major, minimumMemoryBytes: selected.minimumMemory, minimumCores: selected.minimumCores,
-                            otherVMsMemoryGiB: library.machines.map(\.memoryGiB).reduce(0, +), freeDiskBytes: Int64(free),
+                            // Two run at once, so only the biggest other one can run beside it.
+                            otherVMsMemoryGiB: library.machines.map(\.memoryGiB).max() ?? 0, freeDiskBytes: Int64(free),
                             downloadBytes: selected.file != nil || cached ? 0 : selected.sizeBytes)
     }
 
@@ -258,11 +271,14 @@ final class NewMachineModel: ObservableObject {
         return (["Sized for \(selected.short): \(plan.summary)"] + plan.notes).joined(separator: "\n")
     }
 
+    /// Two virtual Macs already run (or set up), so creating one asks which to shut down first.
+    var bothRunning: Bool { !library.canStartAnother }
+
     var canCreate: Bool {
         guard !loading, let plan, selected != nil, !name.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         if case .notEnoughDisk = plan.disk { return false }
         if case .notEnoughMemory = plan.memory { return false }
-        return library.machines.count < MachineLibrary.capacity
+        return true   // no count limit: only disk space and memory decide
     }
 
     func create() {
@@ -296,10 +312,15 @@ final class NewMachineModel: ObservableObject {
     }
 }
 
+/// The 1.1.0 redesign (board v2, after Apple's guidelines): three short groups (name and macOS, set it up for me, disk
+/// space), the sizes Sparehost picks folded into Options, and one short line only where something needs attention.
 struct NewMachineView: View {
     @ObservedObject var model: NewMachineModel
+    @State private var options = false
+
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(model.heading).font(.headline).padding(.horizontal, 20).padding(.top, 18)
             Form {
                 Section {
                     TextField("Name", text: Binding(get: { model.name }, set: { value in
@@ -308,59 +329,41 @@ struct NewMachineView: View {
                         model.name = value
                         model.nameEdited = !value.isEmpty
                     }))
-                } header: {
-                    Text(model.heading).font(.headline)
-                } footer: {
-                    Text("Pick the macOS it runs. It downloads from Apple, then installs; you can keep using the other tab.")
-                        .foregroundStyle(.secondary)
-                }
-                Section {
-                    if model.loading {
-                        HStack { ProgressView().controlSize(.small); Text("Finding the macOS versions Apple offers…").foregroundStyle(.secondary) }
-                    } else {
-                        Picker("macOS", selection: $model.pick) {
-                            ForEach(model.choices) { choice in
-                                HStack {
-                                    Text(choice.title)
-                                    Spacer()
-                                    Text(choice.note).foregroundStyle(.secondary)
-                                }.tag(Optional(choice.id))
-                            }
-                        }
-                        .pickerStyle(.inline)
-                        .labelsHidden()
-                        if !model.all.isEmpty {
-                            Toggle("Show all versions", isOn: $model.showAll)
-                            if model.showAll {
-                                Picker("Version", selection: $model.pick) {
-                                    ForEach(model.choices + model.all) { choice in
-                                        Text("\(choice.title) (\(choice.build))").tag(Optional(choice.id))
-                                    }
-                                }
-                                .pickerStyle(.menu)
-                            }
-                        }
-                    }
-                } header: {
-                    Text("macOS")
-                } footer: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(model.footer).foregroundStyle(.secondary)
-                        if let note = model.listNote { Text(note).foregroundStyle(.secondary) }
-                    }
+                    LabeledContent("macOS") { VersionPopUp(model: model).frame(maxWidth: 300) }
+                    if let note = model.listNote { Text(note).font(.callout).foregroundStyle(.secondary) }
                 }
                 Section {
                     Toggle(isOn: $model.setUpForMe) {
                         Text("Set it up for me")
-                        Text("Sparehost answers macOS's setup screens: English, this Mac's region, no Apple Account. Then it has no password, logs in by itself and stays awake.")
+                        Text("Answers Apple's setup screens. No password, no Apple Account.")
                     }
+                    .toggleStyle(.switch)
                 }
-                // A file picked with "Use a File…" is the user's own and is never deleted, so no choice is shown for it.
-                if !model.loading, let selected = model.selected, selected.file == nil {
+                if !model.loading, let plan = model.plan {
                     Section {
-                        Toggle(isOn: $model.keepInstaller) {
-                            Text("Keep the installer after setup")
-                            Text(model.keepNote)
+                        LabeledContent("Disk space") {
+                            Text(plan.needLine).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                        Gauge(value: plan.spaceFraction) { EmptyView() }
+                            .gaugeStyle(.linearCapacity)
+                            .tint(spaceTint(plan.disk))
+                            .accessibilityLabel("Space it takes of what's free")
+                        if let warning = plan.diskWarning { attention(warning, blocks: isBlocked(plan.disk)) }
+                        if let warning = plan.memoryWarning { attention(warning, blocks: lacksMemory(plan.memory)) }
+                    }
+                    Section {
+                        DisclosureGroup("Options", isExpanded: $options) {
+                            LabeledContent("Memory", value: "\(plan.memoryGiB) GB")
+                            LabeledContent("Cores", value: "\(plan.cores)")
+                            LabeledContent("Disk", value: "Up to \(plan.diskGiB) GB")
+                            // A file picked with "Choose Restore File…" is the user's own and is never deleted.
+                            if let selected = model.selected, selected.file == nil {
+                                Toggle(isOn: $model.keepInstaller) {
+                                    Text("Keep the installer")
+                                    Text(model.keepNote)
+                                }
+                                .toggleStyle(.switch)
+                            }
                         }
                     }
                 }
@@ -368,29 +371,108 @@ struct NewMachineView: View {
             .formStyle(.grouped)
             .scrollDisabled(true)
             HStack {
-                Button("Use a File…") { model.useFile() }
+                HelpLink { SparehostApp.shared.showHelp(nil) }
                 Spacer()
+                if let cancel = model.onCancel { Button("Cancel", action: cancel).keyboardShortcut(.cancelAction) }
                 Button("Create") { model.create() }.keyboardShortcut(.defaultAction).disabled(!model.canCreate)
             }
             .controlSize(.large)
             .padding(.horizontal, 20).padding(.bottom, 20)
         }
-        .frame(width: 500)
+        .frame(width: 480)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func attention(_ text: String, blocks: Bool) -> some View {
+        Label(text, systemImage: blocks ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+            .font(.callout)
+            .foregroundStyle(blocks ? .red : .orange)
+    }
+
+    private func isBlocked(_ disk: ResourcePlan.DiskStatus) -> Bool { if case .notEnoughDisk = disk { return true }; return false }
+    private func lacksMemory(_ memory: ResourcePlan.MemoryStatus) -> Bool { if case .notEnoughMemory = memory { return true }; return false }
+
+    private func spaceTint(_ disk: ResourcePlan.DiskStatus) -> Color {
+        switch disk {
+        case .ok: return .accentColor
+        case .low: return .orange
+        case .notEnoughDisk: return .red
+        }
     }
 }
 
-/// An empty tab: the New Virtual Mac form, centred, scrolling if the window is short.
-struct SlotView: View {
+/// The macOS pop-up: Apple's newest (Recommended) and the newest of each other version with its size, then Older
+/// Versions as a submenu, then Choose Restore File…. AppKit's own pop-up button, because SwiftUI's menu picker has no
+/// submenus or command items.
+struct VersionPopUp: NSViewRepresentable {
     @ObservedObject var model: NewMachineModel
-    var body: some View {
-        GeometryReader { geometry in
-            ScrollView(.vertical) {
-                NewMachineView(model: model)
-                    .padding(.vertical, 24)
-                    .frame(maxWidth: .infinity, minHeight: geometry.size.height)
-            }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var model: NewMachineModel
+        var signature = ""
+        init(_ model: NewMachineModel) { self.model = model }
+        @objc func picked(_ sender: NSMenuItem) {
+            guard let id = sender.representedObject as? String else { return }
+            model.choose(id)
         }
+        @objc func chooseFile(_ sender: Any?) {
+            signature = ""   // the pop-up shows the picked version again until a file is added
+            model.useFile()
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(model) }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        button.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        button.autoenablesItems = false
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.model = model
+        let signature = [model.loading ? "loading" : "", model.pick ?? ""].joined(separator: "|") + "|"
+            + (model.choices + model.all).map(\.id).joined(separator: ",")
+        guard signature != coordinator.signature else { return }
+        coordinator.signature = signature
+        let menu = NSMenu()
+        func entry(_ choice: NewMachineModel.Choice) -> NSMenuItem {
+            let title = choice.note.isEmpty ? choice.title : "\(choice.title) (\(choice.note))"
+            let item = NSMenuItem(title: title, action: #selector(Coordinator.picked(_:)), keyEquivalent: "")
+            item.target = coordinator
+            item.representedObject = choice.id
+            item.image = NSImage(systemSymbolName: choice.file == nil ? "desktopcomputer" : "doc", accessibilityDescription: nil)
+            return item
+        }
+        if model.loading {
+            let item = NSMenuItem(title: "Finding versions…", action: nil, keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+            menu.addItem(item)
+            button.menu = menu
+            button.isEnabled = false
+            return
+        }
+        model.choices.forEach { menu.addItem(entry($0)) }
+        if !model.all.isEmpty {
+            menu.addItem(.separator())
+            let older = NSMenu(title: "Older Versions")
+            model.all.forEach { older.addItem(entry($0)) }
+            let holder = NSMenuItem(title: "Older Versions", action: nil, keyEquivalent: "")
+            holder.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil)
+            holder.submenu = older
+            menu.addItem(holder)
+        }
+        menu.addItem(.separator())
+        let file = NSMenuItem(title: "Choose Restore File…", action: #selector(Coordinator.chooseFile(_:)), keyEquivalent: "")
+        file.target = coordinator
+        file.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+        menu.addItem(file)
+        button.menu = menu
+        button.isEnabled = true
+        if let index = menu.items.firstIndex(where: { ($0.representedObject as? String) == model.pick }) { button.selectItem(at: index) }
     }
 }
 

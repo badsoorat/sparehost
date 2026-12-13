@@ -36,7 +36,11 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     private var windowMenu: NSMenu?
     private var library: MachineLibrary { .shared }
     private var front: MachineWindowController? { MachineWindowController.front }
-    private var frontName: String? { front?.selected }
+    /// The front tab's virtual Mac; nil on Home (for what acts on a virtual Mac's screen: keys, clipboard, tabs).
+    private var frontName: String? { front.flatMap { $0.onHome ? nil : $0.selected } }
+    /// What the Virtual Mac menu acts on: the front tab's virtual Mac, or on Home the selected card (1.1.0: every
+    /// command of a card's menu is in the menu bar too).
+    private var targetName: String? { front.flatMap { $0.onHome ? $0.homeModel.selection : $0.selected } }
 
     // MARK: Opened from Finder
 
@@ -87,41 +91,45 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     }
     private var tellLater: (String, String)?
 
-    /// The windows and tabs from last time. The virtual Macs that were on when Quit was chosen start again.
+    /// Sparehost opens on Home. The virtual Macs that were on when Quit was chosen start again, each in its tab.
     private func restoreWindows() {
-        let known = Set(library.machines.map(\.name))
         let installed = Set(library.installed.map(\.name))
-        var seen = Set<String>()
-        var layout = library.savedWindows.map { $0.filter { (known.contains($0) || MachineLibrary.isSlot($0)) && seen.insert($0).inserted } }.filter { !$0.isEmpty }
-        var restart = library.restartOnLaunch.filter(installed.contains)
-        if layout.isEmpty, let first = known.contains(Self.firstMachine) ? Self.firstMachine : library.machines.first?.name {
-            layout = [[first]]
-            if !library.hasSavedWindows, installed.contains(first) { restart = [first] }   // the first 2.0 launch starts it, as 1.2 did
-        }
-        // Room for more virtual Macs: an empty tab for each, with the New Virtual Mac form.
-        let missing = library.freeSlots - layout.joined().filter(MachineLibrary.isSlot).count
-        if missing > 0 {
-            if layout.isEmpty { layout = [[]] }
-            layout[0] += (0..<missing).map { _ in MachineLibrary.newSlot() }
-        }
-        var previous: NSWindow?
-        for tabs in layout {
-            let controller = MachineWindowController(tabs: tabs)
-            if let previous { controller.window?.setFrameTopLeftPoint(NSPoint(x: previous.frame.minX + 40, y: previous.frame.maxY - 40)) }
-            controller.showWindow(nil)
-            previous = controller.window
-        }
+        let restart = library.restartOnLaunch.filter(installed.contains)
+        let home = homeWindow()
+        home.showWindow(nil)
         library.restartOnLaunch = []
-        for name in restart.prefix(MachineLibrary.capacity) where library.state(name) == .stopped {
-            MachineWindowController.containing(name)?.start(name)
-        }
+        let again = restart.prefix(MachineLibrary.maxRunning).filter { library.state($0) == .stopped }
+        for name in again { home.start(name) }
+        if let first = again.first { home.select(first) }   // the one in use at Quit comes back in front
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    /// Starts a virtual Mac; a problem shows on its window. `done` runs either way.
+    /// The window with Home, made again if it was closed.
+    func homeWindow() -> MachineWindowController {
+        MachineWindowController.home ?? MachineWindowController(tabs: [], home: true)
+    }
+
+    /// Two places are taken: Home asks which virtual Mac to shut down so `name` (or the setup `job`) can go; it then
+    /// goes by itself.
+    func askToFree(title: String, name: String? = nil, job: InstallJob? = nil, show: Bool = true) {
+        let home = homeWindow()
+        home.showWindow(nil)
+        home.showHome()
+        NSApp.activate(ignoringOtherApps: true)
+        if let name { home.homeModel.selection = name }
+        home.homeModel.askToFree(starting: title, name: name, job: job, show: show)
+    }
+
+    /// Starts a virtual Mac; a problem shows on its window. `done` runs either way. Its place is held from now, so
+    /// nothing else takes it before it is running.
     func start(_ name: String, firstRun: Bool = false, done: @escaping () -> Void = {}) {
+        library.reserve(name)
         Task { @MainActor in
-            defer { done() }
+            defer {
+                library.unreserve(name)
+                done()
+                library.startWaiting()   // a start that failed frees its place again
+            }
             do { try await library.start(name) }
             catch { present(error, starting: name); return }
             guard let directory = try? library.store.directory(name) else { return }
@@ -139,9 +147,12 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         stderr("start \(name): \(error.localizedDescription)")
         let alert = NSAlert()
         alert.alertStyle = .warning
-        if error is MachineLibrary.TooMany {
+        if error is MachineLibrary.TooMany, library.isApp {
+            askToFree(title: library.title(name), name: name)   // which one shuts down so this one can start
+            return
+        } else if error is MachineLibrary.TooMany {
             alert.messageText = "Two virtual Macs are already running"
-            alert.informativeText = "This Mac can run two at a time. Shut one down, then start “\(library.title(name))”."
+            alert.informativeText = error.localizedDescription
         } else {
             alert.messageText = "“\(library.title(name))” didn't start"
             alert.informativeText = error.localizedDescription
@@ -150,30 +161,46 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         else { alert.runModal() }
     }
 
-    /// Shows a virtual Mac's tab, adding it to the front window (or a new one) if it has none. Used by the command line
-    /// (`sparehost start`, `show`), the Window menu and the Dock.
+    /// Shows a virtual Mac: its tab while it runs; else its card on Home, or, with `start`, it starts in a new tab
+    /// (two running already: Home asks which one to shut down first). Used by Home, the command line (`sparehost
+    /// start`, `show`), the Window menu and setups that finish.
     func open(_ name: String, start: Bool, show: Bool) {
         installMenu()
-        let controller: MachineWindowController
-        if let existing = MachineWindowController.containing(name) { controller = existing; controller.select(name) }
-        else if let front { controller = front; controller.add(name) }
-        else { controller = MachineWindowController(tabs: [name]) }
+        // `sparehost start` runs one virtual Mac in its own process, which ends with it: its window has no Home, so
+        // nothing else can be started or made there.
+        guard library.isApp else {
+            let controller = MachineWindowController.containing(name) ?? MachineWindowController(tabs: [name])
+            if show {
+                NSApp.setActivationPolicy(.regular)
+                controller.showWindow(nil)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            return
+        }
+        let state = library.state(name)
+        let controller = MachineWindowController.containing(name) ?? homeWindow()
         if show {
             NSApp.setActivationPolicy(.regular)
             controller.showWindow(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
-        if start, library.state(name) == .stopped { controller.start(name) }
+        if start, state == .stopped {
+            guard library.canStartAnother else { askToFree(title: library.title(name), name: name, show: show); return }
+            controller.start(name)
+            if show { controller.select(name) }   // Start from Home (show false) stays on Home; its tab is added behind
+        } else if state.isOn {
+            controller.add(name, select: show)
+        } else if show {
+            controller.showHome()
+            controller.homeModel.selection = name
+        }
     }
 
-    /// The Dock icon, or a second copy of Sparehost opened: a window comes forward (all virtual Macs, if none is open).
+    /// The Dock icon, or a second copy of Sparehost opened: Home comes forward (made again if it was closed).
     func showSomeWindow() {
         NSApp.activate(ignoringOtherApps: true)
-        if let front { front.showWindow(nil); return }
-        let names = library.machines.prefix(MachineLibrary.capacity).map(\.name)
-        let tabs = names + (0..<library.freeSlots).map { _ in MachineLibrary.newSlot() }
-        guard !tabs.isEmpty else { return }
-        MachineWindowController(tabs: tabs).showWindow(nil)
+        guard library.isApp else { MachineWindowController.front?.showWindow(nil); return }
+        homeWindow().showWindow(nil)
     }
 
     // MARK: Every window process
@@ -214,7 +241,6 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             if library.isApp {
                 library.restartOnLaunch = RestartOnLaunch.afterQuit(saved: library.restartOnLaunch, running: [], quitting: library.quitting)
             }
-            MachineWindowController.saveLayout()
             library.quitting = true
             return .terminateNow
         }
@@ -232,11 +258,11 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             return .terminateCancel
         }
         if library.isApp { library.restartOnLaunch = RestartOnLaunch.afterQuit(saved: library.restartOnLaunch, running: on.map(\.name), quitting: false) }
-        MachineWindowController.saveLayout()
         library.quitting = true
         var cannot: [MachineRuntime] = []
         for runtime in on {
             do {
+                library.captureThumbnail(runtime.name)   // its card shows the screen as it was at Quit
                 try runtime.requestStop()
                 // In case the virtual Mac asks something before it shuts down.
                 if let controller = MachineWindowController.containing(runtime.name) {
@@ -274,13 +300,14 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         let main = NSMenu()
 
         let app = NSMenu(title: "Sparehost")
-        app.addItem(item("About Sparehost", #selector(showAbout(_:))))
+        app.addItem(item("About Sparehost", #selector(showAbout(_:)), symbol: "info.circle"))
         // Shown only once the updater runs (the app opened from Finder), see Updates.validateMenuItem.
         let check = NSMenuItem(title: "Check for Updates…", action: #selector(Updates.checkForUpdates(_:)), keyEquivalent: "")
         check.target = Updates.shared
+        check.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil)
         app.addItem(check)
         app.addItem(.separator())
-        app.addItem(item("Settings…", #selector(showSettings(_:)), key: ","))
+        app.addItem(item("Settings…", #selector(showSettings(_:)), key: ",", symbol: "gearshape"))
         app.addItem(.separator())
         let services = NSMenu(title: "Services")
         let servicesItem = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
@@ -299,7 +326,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         let file = NSMenu(title: "File")
         file.addItem(item("New Virtual Mac…", #selector(newVirtualMachine(_:)), key: "n", symbol: "plus"))
         file.addItem(.separator())
-        file.addItem(item("Close Tab", #selector(closeTab(_:)), key: "w"))
+        file.addItem(item("Close Tab", #selector(closeTab(_:)), key: "w", symbol: "xmark"))
 
         let edit = NSMenu(title: "Edit")
         edit.addItem(NSMenuItem(title: "Undo", action: Selector(("undo:")), keyEquivalent: "z"))
@@ -316,18 +343,25 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         view.addItem(NSMenuItem(title: "Hide Toolbar", action: #selector(NSWindow.toggleToolbarShown(_:)), keyEquivalent: ""))
         view.addItem(NSMenuItem(title: "Customize Toolbar…", action: #selector(NSWindow.runToolbarCustomizationPalette(_:)), keyEquivalent: ""))
         view.addItem(.separator())
-        let previous = item("Show Previous Tab", #selector(showPreviousTab(_:)), key: "\t")
-        previous.keyEquivalentModifierMask = [.control, .shift]
-        view.addItem(previous)
-        let next = item("Show Next Tab", #selector(showNextTab(_:)), key: "\t")
-        next.keyEquivalentModifierMask = [.control]
-        view.addItem(next)
+        let sortMenu = NSMenu(title: "Sort By")
+        for (index, (title, symbol)) in [("Last Used", "clock"), ("Name", "textformat"), ("Size", "internaldrive")].enumerated() {
+            let entry = item(title, #selector(sortHome(_:)), symbol: symbol)
+            entry.tag = index
+            sortMenu.addItem(entry)
+        }
+        let sortItem = NSMenuItem(title: "Sort By", action: nil, keyEquivalent: "")
+        sortItem.image = NSImage(systemSymbolName: "arrow.up.arrow.down", accessibilityDescription: nil)
+        sortItem.submenu = sortMenu
+        view.addItem(sortItem)
         view.addItem(.separator())
         let full = NSMenuItem(title: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         full.keyEquivalentModifierMask = [.control, .command]
         view.addItem(full)
 
-        let machine = NSMenu(title: "Machine")
+        let machine = NSMenu(title: "Virtual Mac")
+        let openItem = item("Open", #selector(openMachine(_:)), key: "o", symbol: "macwindow")
+        machine.addItem(openItem)
+        machine.addItem(.separator())
         for key in WindowToolbar.Key.allCases {
             let entry = item(["Desktop on the Left", "Desktop on the Right", "Mission Control"][key.rawValue], #selector(pressKey(_:)), symbol: key.symbol)
             entry.tag = key.rawValue
@@ -342,23 +376,45 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         machine.addItem(.separator())
         machine.addItem(item("Settings for This Virtual Mac…", #selector(showMachineSettings(_:)), symbol: "gearshape"))
         machine.addItem(item("Rename…", #selector(renameMachine(_:)), symbol: "pencil"))
-        machine.addItem(item("Delete…", #selector(deleteMachine(_:)), symbol: "trash"))
+        machine.addItem(item("Show in Finder", #selector(showMachineInFinder(_:)), symbol: "folder"))
+        machine.addItem(.separator())
+        machine.addItem(item("Move to Trash…", #selector(deleteMachine(_:)), symbol: "trash"))
 
         let window = NSMenu(title: "Window")
         window.addItem(NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
         window.addItem(NSMenuItem(title: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: ""))
         window.addItem(.separator())
-        window.addItem(item("Move Tab to New Window", #selector(moveTabToNewWindow(_:))))
-        window.addItem(item("Merge All Windows", #selector(mergeAllWindows(_:))))
+        let showHome = item("Home", #selector(showHome(_:)), key: "h", symbol: "house")
+        showHome.keyEquivalentModifierMask = [.command, .shift]
+        window.addItem(showHome)
+        window.addItem(.separator())
+        let previous = item("Show Previous Tab", #selector(showPreviousTab(_:)), key: "\t", symbol: "chevron.left")
+        previous.keyEquivalentModifierMask = [.control, .shift]
+        window.addItem(previous)
+        let next = item("Show Next Tab", #selector(showNextTab(_:)), key: "\t", symbol: "chevron.right")
+        next.keyEquivalentModifierMask = [.control]
+        window.addItem(next)
+        window.addItem(item("Move Tab to New Window", #selector(moveTabToNewWindow(_:)), symbol: "macwindow.badge.plus"))
+        window.addItem(item("Merge All Windows", #selector(mergeAllWindows(_:)), symbol: "rectangle.on.rectangle"))
         window.addItem(.separator())
         window.addItem(NSMenuItem(title: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: ""))
         window.delegate = self
         windowMenu = window
 
         let help = NSMenu(title: "Help")
-        help.addItem(item("Sparehost Help", #selector(showHelp(_:)), key: "?"))
+        help.addItem(item("Sparehost Help", #selector(showHelp(_:)), key: "?", symbol: "questionmark.circle"))
 
+        // Every menu item has an icon (1.1.0): the standard ones get theirs here.
+        let standard = ["Check for Updates…": "arrow.triangle.2.circlepath", "Services": "gearshape.2", "Hide Sparehost": "eye.slash",
+                        "Hide Others": "eye.slash.circle", "Show All": "eye", "Quit Sparehost": "xmark.rectangle", "Undo": "arrow.uturn.backward",
+                        "Redo": "arrow.uturn.forward", "Cut": "scissors", "Copy": "doc.on.doc", "Paste": "doc.on.clipboard",
+                        "Select All": "checkmark.rectangle", "Hide Toolbar": "menubar.rectangle", "Customize Toolbar…": "slider.horizontal.3",
+                        "Enter Full Screen": "arrow.up.left.and.arrow.down.right", "Minimize": "minus.rectangle", "Zoom": "plus.rectangle",
+                        "Bring All to Front": "square.stack"]
         for menu in [app, file, edit, view, machine, window, help] {
+            for entry in menu.items where entry.image == nil && !entry.isSeparatorItem {
+                if let symbol = standard[entry.title] { entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+            }
             let holder = NSMenuItem(title: menu.title, action: nil, keyEquivalent: ""); holder.submenu = menu; main.addItem(holder)
         }
         NSApp.mainMenu = main
@@ -373,9 +429,9 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         return item
     }
 
-    /// Window menu: virtual Macs whose tab is closed, to open again ("Open “macOS Sonoma”").
+    /// Window menu: the virtual Macs that are off, to start ("Open “macOS Sonoma”"), as Home's cards do.
     func menuNeedsUpdate(_ menu: NSMenu) {
-        guard menu === windowMenu else { return }
+        guard menu === windowMenu, library.isApp else { return }
         for old in menu.items where old.representedObject is String && old.action == #selector(openClosedMachine(_:)) { menu.removeItem(old) }
         while menu.items.last?.isSeparatorItem == true, menu.items.last?.tag == 77 { menu.removeItem(at: menu.items.count - 1) }
         let closed = library.installed.filter { MachineWindowController.containing($0.name) == nil }
@@ -391,18 +447,29 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        let name = frontName
+        let name = targetName
         let state = name.map { library.state($0) }
         let runtime = name.flatMap { library.runtimes[$0] }
         let title = name.map { library.title($0) } ?? "This Virtual Mac"
-        let isMachine = name.map { !MachineLibrary.isSlot($0) } ?? false
+        let isMachine = name != nil
         switch item.action {
-        case #selector(newVirtualMachine(_:)): return library.machines.count < MachineLibrary.capacity
-        case #selector(closeTab(_:)): return front != nil
-        case #selector(pressKey(_:)): return runtime != nil
+        case #selector(newVirtualMachine(_:)), #selector(showHome(_:)):
+            return library.isApp   // only disk space limits how many; the form says if it's short
+        case #selector(closeTab(_:)):
+            item.title = front?.onHome == true ? "Close Window" : "Close Tab"
+            return front != nil
+        case #selector(pressKey(_:)): return frontName.flatMap { library.runtimes[$0] } != nil
         case #selector(toggleClipboard(_:)):
-            item.state = runtime?.clipboard?.on == true ? .on : .off
-            return runtime?.clipboard != nil
+            let clipboard = frontName.flatMap { library.runtimes[$0]?.clipboard }
+            item.state = clipboard?.on == true ? .on : .off
+            return clipboard != nil
+        case #selector(openMachine(_:)):
+            item.title = isMachine ? "Open “\(title)”" : "Open"
+            return isMachine && state != .installing && !library.isWaiting(name ?? "")
+        case #selector(showMachineInFinder(_:)): return isMachine
+        case #selector(sortHome(_:)):
+            item.state = front?.homeModel.sort == HomeModel.Sort.allCases[item.tag] ? .on : .off
+            return front?.onHome == true
         case #selector(startMachine(_:)):
             item.title = "Start “\(title)”"
             return state == .stopped
@@ -417,24 +484,28 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             return isMachine
         case #selector(renameMachine(_:)): return isMachine
         case #selector(deleteMachine(_:)): return state == .stopped || (state == .notInstalled && library.installs[name ?? ""] == nil)
-        case #selector(moveTabToNewWindow(_:)): return (front?.tabs.count ?? 0) > 1
+        case #selector(moveTabToNewWindow(_:)): return frontName != nil && ((front?.tabs.count ?? 0) > 1 || front?.hasHome == true)
         case #selector(mergeAllWindows(_:)): return MachineWindowController.all.count > 1
-        case #selector(showNextTab(_:)), #selector(showPreviousTab(_:)): return (front?.tabs.count ?? 0) > 1
+        case #selector(showNextTab(_:)), #selector(showPreviousTab(_:)):
+            return (front?.tabs.count ?? 0) + (front?.hasHome == true ? 1 : 0) > 1
         default: return true
         }
     }
 
     // MARK: Menu commands
 
+    /// File ▸ New Virtual Mac… and Home's New card: the form, as a sheet over Home.
     @objc func newVirtualMachine(_ sender: Any?) {
-        guard library.machines.count < MachineLibrary.capacity else {
-            let alert = NSAlert()
-            alert.messageText = "This Mac can run two virtual Macs"
-            alert.informativeText = "Sparehost keeps two at most. Delete one to make another."
-            if let window = front?.window { alert.beginSheetModal(for: window) } else { alert.runModal() }
-            return
-        }
-        MachineWindowController.showSlot(in: front)
+        let home = homeWindow()
+        home.showWindow(nil)
+        home.showHome()
+        NSApp.activate(ignoringOtherApps: true)
+        home.homeModel.newVirtualMac()
+    }
+    @objc func showHome(_ sender: Any?) {
+        let home = homeWindow()
+        home.showHome()
+        home.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
     @objc func closeTab(_ sender: Any?) { if let front { front.closeTab(front.selected) } }
@@ -448,11 +519,19 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         SparehostPrefs.set(sync.on, vm: name, "syncClipboard")
         front?.refresh()
     }
-    @objc func startMachine(_ sender: Any?) { if let front { front.start(front.selected) } }
-    @objc func shutDownMachine(_ sender: Any?) { if let front { front.shutDownKeepingTab(front.selected) } }
+    @objc func startMachine(_ sender: Any?) {
+        guard let front, let name = targetName else { return }
+        if front.onHome { front.homeModel.start(name) } else { open(name, start: true, show: true) }
+    }
+    @objc func shutDownMachine(_ sender: Any?) {
+        guard let front, let name = targetName else { return }
+        if front.onHome { front.homeModel.shutDown(name) } else { front.shutDownKeepingTab(name) }
+    }
+    @objc func openMachine(_ sender: Any?) { if let front, let name = targetName { front.homeModel.open(name) } }
+    @objc func showMachineInFinder(_ sender: Any?) { if let front, let name = targetName { front.homeModel.showInFinder(name) } }
+    @objc func sortHome(_ sender: NSMenuItem) { front?.homeModel.sort = HomeModel.Sort.allCases[sender.tag] }
     @objc func turnOffMachine(_ sender: Any?) {
-        guard let front, let window = front.window else { return }
-        let name = front.selected
+        guard let front, let window = front.window, let name = targetName else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Turn off “\(library.title(name))”?"
@@ -464,19 +543,23 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             Task { @MainActor in await MachineLibrary.shared.turnOff(name) }
         }
     }
-    @objc func renameMachine(_ sender: Any?) { if let front { MachineEditing.rename(front.selected, on: front.window) } }
-    @objc func deleteMachine(_ sender: Any?) { if let front { MachineEditing.delete(front.selected, on: front.window) } }
-    @objc func moveTabToNewWindow(_ sender: Any?) { if let front { front.moveToNewWindow(front.selected) } }
+    @objc func renameMachine(_ sender: Any?) { if let front, let name = targetName { MachineEditing.rename(name, on: front.window) } }
+    @objc func deleteMachine(_ sender: Any?) { if let front, let name = targetName { MachineEditing.delete(name, on: front.window) } }
+    @objc func moveTabToNewWindow(_ sender: Any?) { if let front, let name = frontName { front.moveToNewWindow(name) } }
     @objc func mergeAllWindows(_ sender: Any?) { front?.mergeAll() }
     @objc func showNextTab(_ sender: Any?) { front?.selectNext(1) }
     @objc func showPreviousTab(_ sender: Any?) { front?.selectNext(-1) }
     @objc func openClosedMachine(_ sender: NSMenuItem) {
         guard let name = sender.representedObject as? String else { return }
-        open(name, start: false, show: true)
+        open(name, start: true, show: true)
     }
 
-    @objc func showSettings(_ sender: Any?) { SettingsWindow.show(selecting: frontName) }
-    @objc func showMachineSettings(_ sender: Any?) { SettingsWindow.show(selecting: frontName) }
+    @objc func showSettings(_ sender: Any?) { SettingsWindow.show() }
+    /// A virtual Mac's own settings: a sheet over its window.
+    @objc func showMachineSettings(_ sender: Any?) {
+        guard let name = targetName, let window = front?.window, window.attachedSheet == nil else { return }
+        MachineSettingsSheet.show(name, on: window)
+    }
 
     @objc func showHelp(_ sender: Any?) {
         let readMe = appBundle.resourceURL?.appendingPathComponent("Read Me.txt")
