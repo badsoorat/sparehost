@@ -36,7 +36,15 @@ sparehost action NAME scroll --dy -300 --x X --y Y
 
 Text is sent as Unicode keyboard events, not through the clipboard. No shell-execution action exists.
 
-Screenshots work whatever is on the user's screen: the VM's window can be on another Space, minimised, hidden or behind other windows, and its tab need not be in front. Sparehost keeps a current picture of the VM's screen itself. Only just after a start may there be no picture yet: you get a message saying so, never a crash. Wait a few seconds and try again.
+Screenshots work whatever is on the user's screen: the VM's window can be on another Space, minimised, hidden or behind other windows, its tab need not be in front, and a VM started with no window has them too, the login screen and macOS's setup screens included. Sparehost keeps a current picture of the VM's screen itself. Only just after a start may there be no picture yet: you get a message saying so, never a crash. Wait a few seconds and try again.
+
+## A new virtual Mac, ready with nobody at it
+
+```bash
+sparehost setup NAME [--account NAME]     # installs macOS first if NAME is new, then sets it up with no window
+```
+
+It answers macOS's setup screens itself (English, the Mac's own region and time zone, no Apple Account, no Siri, Screen Time, FileVault or analytics, updates only downloaded), then opens Sparehost Companion inside and makes the VM passwordless and awake. It prints one line per screen and ends with "NAME is set up: …". A new VM downloads macOS from Apple first (several GB, about 15 minutes to install): ask the user before creating one. If a screen it doesn't know appears, it stops, saves that screen as `setup-stuck.png` in the VM's folder and says what it read; ask the user to finish in the window (`sparehost show NAME`). Run again, it does only what is missing.
 
 ## Settings, with no window
 
@@ -67,10 +75,10 @@ On a passwordless VM, macOS may still show an Unlock box (Privacy & Security alw
 
 - The guest is at its login screen, or the helper is not running (tools report "no logged-in session"): ask the user to sign in, for example `sparehost view NAME` then Ctrl+O. Automatic login in the guest avoids this on later boots.
 - A macOS permission prompt, password, two-factor code or payment appears in the guest.
-- The VM does not exist: `sparehost up NAME` downloads macOS from Apple (several GB) and needs the user for first-time setup.
+- The VM does not exist: `sparehost setup NAME` makes one with nobody at it, but it downloads macOS from Apple (several GB), so ask first.
 
 ## Safety
 
 - Do not run `sparehost guest` on the host, and never fall back to host screenshots or host input tools.
 - Apps, files and accounts inside the VM are separate from the user's Mac. Do not move secrets into it unless the user asks.
-- `stop` requests shutdown; `stop --force` can lose guest work, so use it only when a normal shutdown cannot complete.
+- `stop` requests shutdown, and answers macOS's "Are you sure?" box and the login screen itself; `stop --force` can lose guest work, so use it only when a normal shutdown cannot complete.

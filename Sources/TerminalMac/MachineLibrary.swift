@@ -256,6 +256,7 @@ final class MachineLibrary {
                 reload()
                 post(job.name)
                 SparehostApp.shared.open(job.name, start: true, show: true)
+                if SparehostPrefs.bool(vm: job.name, "setUpForMe", default: false) { FirstSetupJob.run(job.name) }
             } else {
                 post(job.name)
             }

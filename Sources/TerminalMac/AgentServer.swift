@@ -144,7 +144,7 @@ final class AgentServer {
     /// Checked per call, so the server starts (and lists its tools) before any VM exists.
     private func requireRunning() throws {
         guard (try? store.load(name)) != nil else {
-            throw Failure("No virtual Mac named '\(name)' exists yet. Ask the user to run `sparehost up\(name == "default" ? "" : " " + name)`; it downloads macOS and needs them for first-time setup.")
+            throw Failure("No virtual Mac named '\(name)' exists yet. Ask the user whether to run `sparehost setup\(name == "default" ? "" : " " + name)`: it downloads macOS from Apple (several GB) and sets it up with nobody at it.")
         }
         let directory = try store.directory(name)
         guard CLI.isRunning(directory) else { throw Failure("VM '\(name)' is stopped. Ask the user to run: sparehost start \(name)") }

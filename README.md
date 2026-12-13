@@ -11,6 +11,9 @@ touching your own desktop.
 - **Two virtual Macs in tabs.** Pick any macOS from 12 Monterey to the newest your Mac runs; Sparehost downloads it
   from Apple and sizes memory, cores and disk for it. Apple lets a Mac run two macOS virtual machines at once, so
   Sparehost keeps two.
+- **Set it up for me:** a new virtual Mac can be ready with nobody at it. Sparehost answers macOS's setup screens
+  itself, with no window (English, your Mac's region, no Apple Account), then makes it passwordless and keeps it
+  awake. A switch in New Virtual Mac, or `sparehost setup NAME`.
 - **A toolbar outside the virtual Mac:** move between its desktops, open Mission Control, sync the clipboard.
 - **Tabs that behave like tabs:** drag one out to see both side by side, merge them back, close one to shut it down.
 - **Sync clipboard** between your Mac and a virtual Mac, both ways: everything on the clipboard, text, links, formatted text, images, and copied files and folders. Copies go over a direct line that joins Sparehost and that one virtual Mac only: no network, no shared files.

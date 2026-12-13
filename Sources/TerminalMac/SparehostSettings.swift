@@ -126,13 +126,15 @@ enum Companion {
     /// Once open, the companion opens itself at every login (its login item), so this happens once per virtual Mac.
     @MainActor private static var opening: [String: Task<Outcome, Never>] = [:]
 
-    @MainActor static func open(_ exchange: URL, note: ((String) -> Void)? = nil) async -> Outcome {
+    /// `quitTerminal`: Terminal wasn't in use before (a new virtual Mac's first login, `sparehost setup`), so it quits
+    /// when done: when it opens fresh it brings a window of its own besides the one typed in (a test VM, 2026-12-13).
+    @MainActor static func open(_ exchange: URL, note: ((String) -> Void)? = nil, quitTerminal: Bool = false) async -> Outcome {
         if await state(exchange) != nil { return .running }
         // One at a time per virtual Mac: the window's switch and a command can both ask at once, and two sets of keys
         // typed together would garble the command. A second caller gets the first one's answer.
         let key = exchange.path
         if let running = opening[key] { return await running.value }
-        let task = Task { @MainActor in await openOnce(exchange, note: note) }
+        let task = Task { @MainActor in await openOnce(exchange, note: note, quitTerminal: quitTerminal) }
         opening[key] = task
         let outcome = await task.value
         opening[key] = nil
@@ -146,7 +148,7 @@ enum Companion {
     }
 
 
-    @MainActor private static func openOnce(_ exchange: URL, note: ((String) -> Void)?) async -> Outcome {
+    @MainActor private static func openOnce(_ exchange: URL, note: ((String) -> Void)?, quitTerminal: Bool) async -> Outcome {
         let machineDirectory = exchange.deletingLastPathComponent()
         let name = machineDirectory.lastPathComponent
         switch await desktop(machineDirectory) {
@@ -220,7 +222,7 @@ enum Companion {
                 // Close the Terminal window it was typed in (its shell is idle, so Terminal doesn't ask), but only if
                 // Terminal is still the app in front: ⌘W must never close someone else's window.
                 if await frontApp(machineDirectory) == "Terminal" {
-                    _ = try? await GuestActions.call(Request(action: "key", arguments: ["key": "cmd+w"], timeout: 5), directory: machineDirectory, name: name)
+                    _ = try? await GuestActions.call(Request(action: "key", arguments: ["key": quitTerminal ? "cmd+q" : "cmd+w"], timeout: 5), directory: machineDirectory, name: name)
                 } else {
                     stderr("companion: left its Terminal window open (Terminal isn't in front, or its screen can't be seen)")
                 }
@@ -307,6 +309,11 @@ final class MachineSettingsModel: ObservableObject {
 
     /// The switches show what the virtual Mac really is: its companion is asked.
     func checkGuest() {
+        if FirstSetupJob.isRunning(name) {
+            guestKnown = false
+            guestNote = "Sparehost is setting up “\(title)”. When it's done it is passwordless and stays awake by itself; nothing to do here."
+            return
+        }
         guard let runtime = library.runtimes[name] else {
             guestKnown = false
             guestNote = "Start “\(title)” to change these."
@@ -339,7 +346,7 @@ final class MachineSettingsModel: ObservableObject {
 
     /// Keep it unlocked is only for a virtual Mac that has a password.
     func canChange(_ switchName: GuestSwitches.Name) -> Bool {
-        guard isOn, working == nil else { return false }
+        guard isOn, working == nil, !FirstSetupJob.isRunning(name) else { return false }
         if switchName == .unlocked, guestKnown, !guest.hasPassword { return false }
         return true
     }
@@ -363,7 +370,11 @@ final class MachineSettingsModel: ObservableObject {
             do {
                 let needs = try GuestSwitches.needs(switchName, on: turnOn, state)
                 var password = ""
-                if needs.current {
+                // A setup that stopped after making the account kept its temporary password: used, never asked.
+                let kept = SetupPassword(store: library.store, name: name)
+                if needs.current, let setupPassword = kept.read() {
+                    password = setupPassword
+                } else if needs.current {
                     outcome[switchName] = "Type its password."
                     guard let typed = await askPassword(switchName, turnOn: turnOn) else { outcome[switchName] = nil; checkGuest(); return }
                     password = typed
@@ -377,6 +388,7 @@ final class MachineSettingsModel: ObservableObject {
                 outcome[switchName] = "Changing it inside the virtual Mac…"
                 let (after, steps) = try await GuestSwitches.change(switchName, on: turnOn, exchange: exchange, password: password, newPassword: newPassword)
                 guest = after
+                if after.passwordless || !after.hasPassword { kept.delete() }
                 outcome[switchName] = ([after.isOn(switchName) ? "On." : "Off."] + steps).joined(separator: "\n")
                 runtime.log("settings: \(switchName.rawValue) \(after.isOn(switchName) ? "on" : "off") (\(steps.filter { $0.hasPrefix("!") }.count) to look at)")
             } catch {

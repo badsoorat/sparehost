@@ -296,7 +296,48 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
         stopping = true
         stopDeadline = Date().addingTimeInterval(60)
         log("Asked the virtual Mac to shut down.")
+        answerShutdown()
     }
+
+    /// 1.0.3: macOS answers that request with "Are you sure you want to shut down your computer now?", and at the login
+    /// screen with nothing at all, so a stop used to wait. For 18 seconds after its own request only, Sparehost reads
+    /// its screen and answers (ShutdownAnswer): Shut Down in that box, or the login screen's power menu, then Shut Down.
+    /// Nothing is clicked without a current picture.
+    private func answerShutdown() {
+        shutdownAnswering?.cancel()
+        shutdownAnswering = Task { @MainActor [weak self] in
+            var lastPower = Date.distantPast
+            var shutDownClicked = false
+            for _ in 0..<20 {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard let self, self.stopping, !self.finished, self.vm.state == .running else { return }
+                guard let image = await self.livePicture() else { continue }
+                let boxes = await Task.detached { ScreenText.read(image) }.value
+                let answer = ShutdownAnswer.next(boxes)
+                guard self.stopping, !self.finished, let driver = try? self.driver() else { continue }
+                if answer == .escape {
+                    self.log("stop: closing a menu that covers the login screen's power button")
+                    driver.key(53, down: true); driver.key(53, down: false)
+                    continue
+                }
+                guard case .click(let point) = answer else { continue }
+                if point == ShutdownAnswer.powerButton {
+                    // Once Shut Down is clicked, the login screen stays a while as macOS shuts down: no more clicks.
+                    guard !shutDownClicked, Date().timeIntervalSince(lastPower) >= ShutdownAnswer.powerPatience else { continue }
+                    lastPower = Date()
+                } else {
+                    shutDownClicked = true
+                }
+                let pixels = driver.sizeInPixels
+                let read = boxes.prefix(6).map(\.text).joined(separator: " · ")
+                self.log(ShutdownAnswer.isLoginScreen(boxes) && point == ShutdownAnswer.powerButton
+                         ? "stop: the login screen ignores a shut-down request; opening its power menu (it reads: \(read))"
+                         : "stop: answered the virtual Mac's question with Shut Down (it reads: \(read))")
+                await driver.click(at: CGPoint(x: point.x * pixels.width, y: point.y * pixels.height), button: .left, count: 1)
+            }
+        }
+    }
+    private var shutdownAnswering: Task<Void, Never>?
     /// Cuts the power: anything unsaved inside it is lost.
     func turnOff() async {
         log("Turning the virtual Mac off.")
@@ -357,6 +398,7 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
         stopping = false
         stopDeadline = nil
         loop?.cancel(); loop = nil
+        shutdownAnswering?.cancel(); shutdownAnswering = nil
         backstage?.contentView?.subviews.forEach { $0.removeFromSuperview() }
         if let clipboard { clipboard.setOn(false); clipboard.stop() }
         socketListener = nil        // goes with the stopped virtual Mac's socket device

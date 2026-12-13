@@ -21,7 +21,8 @@ final class CLI {
         switch command {
         case "help", "--help", "-h": print(Self.help)
         case "--version", "version": print("sparehost \(appBundle.object(forInfoDictionaryKey: "SparehostVersion") as? String ?? "dev") (terminal-mac \(appVersion) base)")
-        case "up", "setup": try await up(tail)
+        case "up": try await up(tail)
+        case "setup": try await setupCommand(tail)
         case "doctor":
             _ = try Arguments(tail)
             try printJSON(["architecture": "arm64", "virtualizationSupported": String(VZVirtualMachine.isSupported),
@@ -254,7 +255,8 @@ final class CLI {
       [--ipsw PATH]             Optional existing image; otherwise downloaded from Apple
       [--no-view | --detach]    Wait for readiness without viewing, or just boot
       [--plan] [--timeout 1800] Preview steps without changes; setup wait in seconds
-    setup [NAME]                Same guided flow as up
+    setup [NAME]                Install if new, then answer macOS's setup screens with no window,
+      [--account NAME]          open Sparehost Companion, make it passwordless and keep it awake
     sparehost                     Runs up in an interactive terminal
 
     image [--output PATH]         Find or download Apple's latest supported IPSW

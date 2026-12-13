@@ -41,10 +41,10 @@ enum GuestSwitches {
 
     /// Opens the companion if it isn't running, then waits for a copy new enough: an older one updates itself from the
     /// shared folder within about 30 seconds of Sparehost being updated.
-    static func ready(_ exchange: URL, note: @escaping (String) -> Void) async -> Readiness {
+    static func ready(_ exchange: URL, note: @escaping (String) -> Void, quitTerminal: Bool = false) async -> Readiness {
         if await Companion.state(exchange) == nil {
             note("Looking for Sparehost Companion inside it…")
-            switch await Companion.open(exchange, note: note) {
+            switch await Companion.open(exchange, note: note, quitTerminal: quitTerminal) {
             case .running: break
             case .loginScreen: return .notYet(.loginScreen)
             case .unseen: return .notYet(.unseen)

@@ -129,6 +129,10 @@ final class NewMachineModel: ObservableObject {
     }
     /// Keep the downloaded installer after setup, or let Sparehost delete it (the default).
     @Published var keepInstaller = false
+    /// 1.0.3: once macOS is installed, Sparehost answers Apple's setup screens itself (`sparehost setup`).
+    @Published var setUpForMe = SparehostPrefs.bool(vm: nil, "newSetUpForMe", default: true) {
+        didSet { SparehostPrefs.set(setUpForMe, vm: nil, "newSetUpForMe") }
+    }
     @Published var name = ""
     @Published var listNote: String?
     /// "Set up Virtual Mac 1": the empty tab's own name.
@@ -276,6 +280,7 @@ final class NewMachineModel: ObservableObject {
         }
         let placeholder = Machine(name: id, cpu: plan.cores, memoryGiB: plan.memoryGiB, diskGiB: plan.diskGiB, installed: false,
                                   scale: 2, displayName: title, osVersion: selected.version, osBuild: selected.build)
+        SparehostPrefs.set(setUpForMe, vm: id, "setUpForMe")
         onCreate(InstallJob(name: id, title: title, arguments: arguments, placeholder: placeholder))
     }
 
@@ -344,6 +349,12 @@ struct NewMachineView: View {
                         if let note = model.listNote { Text(note).foregroundStyle(.secondary) }
                     }
                 }
+                Section {
+                    Toggle(isOn: $model.setUpForMe) {
+                        Text("Set it up for me")
+                        Text("Sparehost answers macOS's setup screens: English, this Mac's region, no Apple Account. Then it has no password, logs in by itself and stays awake.")
+                    }
+                }
                 // A file picked with "Use a File…" is the user's own and is never deleted, so no choice is shown for it.
                 if !model.loading, let selected = model.selected, selected.file == nil {
                     Section {
@@ -379,6 +390,78 @@ struct SlotView: View {
                     .padding(.vertical, 24)
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
+        }
+    }
+}
+
+// MARK: - Set it up for me (1.0.3)
+
+/// Once a new virtual Mac is installed and started in its tab, `sparehost setup NAME` runs in a child process and
+/// answers Apple's setup screens there (the tab shows it happening), then makes it passwordless and keeps it awake.
+/// Its lines go to Sparehost's log; if it stops, the window says why and the person finishes in the tab.
+@MainActor
+enum FirstSetupJob {
+    private static var running: Set<String> = []
+
+    /// Whether Sparehost is setting this virtual Mac up now: from its New Virtual Mac window, or a `sparehost setup`
+    /// command (which holds its lock). Settings then leaves its switches to setup (it asked for setup's own temporary
+    /// password once, 2026-12-13).
+    static func isRunning(_ name: String) -> Bool {
+        if running.contains(name) { return true }
+        let path = MachineLibrary.shared.store.root.appendingPathComponent("firstsetup-\(name).lock").path
+        let fd = open(path, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 { flock(fd, LOCK_UN); return false }
+        return true
+    }
+    private static func changed(_ name: String) { NotificationCenter.default.post(name: MachineLibrary.changed, object: name) }
+
+    static func run(_ name: String) {
+        guard !running.contains(name) else { return }
+        running.insert(name)
+        let library = MachineLibrary.shared
+        Task { @MainActor in
+            for _ in 0..<120 where library.runtimes[name] == nil { try? await Task.sleep(nanoseconds: 500_000_000) }
+            guard library.runtimes[name] != nil else { running.remove(name); return }
+            let process = Process()
+            process.executableURL = library.executable
+            process.arguments = ["setup", name]
+            var environment = ProcessInfo.processInfo.environment
+            environment["SPAREHOST_HOME"] = library.store.root.path
+            process.environment = environment
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            process.standardInput = FileHandle.nullDevice
+            var output = ""
+            pipe.fileHandleForReading.readabilityHandler = { handle in
+                let text = String(decoding: handle.availableData, as: UTF8.self)
+                Task { @MainActor in
+                    output += text
+                    text.split(separator: "\n").forEach { stderr("setup \(name): \($0)") }
+                }
+            }
+            process.terminationHandler = { finished in
+                let code = finished.terminationStatus
+                Task { @MainActor in
+                    pipe.fileHandleForReading.readabilityHandler = nil
+                    running.remove(name)
+                    changed(name)
+                    SparehostPrefs.defaults.removeObject(forKey: SparehostPrefs.key(name, "setUpForMe"))
+                    guard code != 0 else { return }
+                    let reason = output.split(separator: "\n").last { $0.hasPrefix("sparehost: ") }
+                        .map { String($0.dropFirst("sparehost: ".count)) } ?? "It stopped (code \(code))."
+                    let alert = NSAlert()
+                    alert.alertStyle = .warning
+                    alert.messageText = "Sparehost couldn't finish setting up “\(library.title(name))”"
+                    alert.informativeText = reason + "\n\nFinish the remaining steps in its tab."
+                    if let window = MachineWindowController.containing(name)?.window { alert.beginSheetModal(for: window) }
+                    else { alert.runModal() }
+                }
+            }
+            do { try process.run(); stderr("setup \(name): started"); changed(name) }
+            catch { running.remove(name); stderr("setup \(name): couldn't start: \(error.localizedDescription)") }
         }
     }
 }
