@@ -1,8 +1,8 @@
 import AppKit
 
 // Dragging a tab out of the title bar, its right-click menu, and the × that closes it, so both tabs can be detached
-// and seen in two windows, and closed where they are. The tabs are Apple's own toolbar item group, which draws a
-// segmented control; this adds the gestures and the × to that control without replacing it, so it keeps Apple's look.
+// and seen in two windows, and closed where they are. The tabs are Apple's segmented control in a scrolling
+// row (TabStrip); this adds the gestures and the × to that control without replacing it, so it keeps Apple's look.
 // The × shows at a tab's right edge while the pointer is over the tab.
 // Merging back is Window ▸ Merge All Windows, as in Safari and Finder.
 

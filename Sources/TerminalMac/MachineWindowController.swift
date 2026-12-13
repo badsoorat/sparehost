@@ -7,7 +7,7 @@ import ClipboardSync
 // The main window: Home (every virtual Mac as a card, HomeView) behind a house button of its own at the left of the
 // title bar, kept apart from the tabs, then a tab for each running virtual Mac. A tab is there while its virtual Mac runs: shutting it down, from anywhere, closes the tab and
 // leaves Home. A tab dragged out becomes a window of its own, without Home, which closes with its last virtual Mac.
-// Everything here is Apple's own: the house and the tabs are toolbar item groups, the off screen SwiftUI's
+// Everything here is Apple's own: the house is a toolbar item group and the tabs a segmented control (TabStrip), the off screen SwiftUI's
 // ContentUnavailableView, the close question an NSAlert sheet.
 //
 // Each tab's virtual Mac keeps its own screen view (MachineRuntime.view). The window shows the front tab's view;
@@ -109,7 +109,8 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
     private let stoppedModel = StoppedModel()
     private lazy var stoppedView = NSHostingView(rootView: StoppedView(model: stoppedModel))
     private(set) var bar: WindowToolbar!
-    private weak var tabsItem: NSToolbarItemGroup?
+    private weak var tabsItem: NSToolbarItem?
+    private weak var tabStrip: TabStrip?
     private lazy var gestures = TabGestures(owner: self)
     private var observer: NSObjectProtocol?
     private var library: MachineLibrary { .shared }
@@ -194,8 +195,8 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     @objc private func newPicked(_ sender: Any?) { showHome(); homeModel.newVirtualMac() }
 
-    @objc private func tabPicked(_ sender: NSToolbarItemGroup) {
-        let index = sender.selectedIndex
+    @objc private func tabPicked(_ sender: NSSegmentedControl) {
+        let index = sender.selectedSegment
         guard tabs.indices.contains(index) else { refreshTabsItem(); return }
         select(tabs[index])
     }
@@ -244,19 +245,12 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
     }
 
     private func refreshTabsItem() {
-        guard let group = tabsItem else { return }
-        let titles = tabs.map(tabLabel)
-        // A changed name ("VM1 – Shutting Down…", a rename) gets new tabs: AppKit sizes a tab when it is made, so a
-        // name changed in place kept the old width and spilled over the window's buttons and "+".
-        if group.subitems.map(\.title) != titles {
-            group.subitems = titles.map { title in
-                let item = NSToolbarItem(itemIdentifier: NSToolbarItem.Identifier("sparehost.tab.\(UUID().uuidString)"))
-                item.title = title; item.label = title.trimmingCharacters(in: .whitespaces); item.autovalidates = false
-                return item
-            }
-        }
-        group.selectedIndex = tabSelection
-        if #available(macOS 15.0, *) { group.isHidden = tabs.isEmpty }
+        guard let strip = tabStrip else { return }
+        // Every tab the same width whatever its name ("VM1 – Shutting Down…" included): the row never changes width
+        // when a name does, and scrolls when the tabs don't fit.
+        fitTabStrip()
+        strip.set(labels: tabs.map(tabLabel), names: tabs.map(tabTitle), selected: tabSelection)
+        if #available(macOS 15.0, *) { tabsItem?.isHidden = tabs.isEmpty }
         // Drag-out and right-click go on the control AppKit makes for the group, once it is laid out.
         DispatchQueue.main.async { [weak self] in self?.gestures.attach() }
     }
@@ -547,17 +541,18 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
     private func makeItem(_ id: NSToolbarItem.Identifier) -> NSToolbarItem? {
         switch id {
         case Self.tabsID:
-            let titles = tabs.map(tabLabel)
-            let group = NSToolbarItemGroup(itemIdentifier: id, titles: titles, selectionMode: .selectOne, labels: tabs.map(tabTitle),
-                                           target: self, action: #selector(tabPicked(_:)))
-            group.label = "Virtual Macs"
-            group.paletteLabel = "Tabs"
-            group.autovalidates = false
-            group.subitems.forEach { $0.autovalidates = false }
-            group.selectedIndex = tabSelection
-            if #available(macOS 15.0, *) { group.isHidden = tabs.isEmpty }
-            tabsItem = group
-            return group
+            let strip = TabStrip(target: self, action: #selector(tabPicked(_:)))
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.view = strip
+            item.label = "Virtual Macs"
+            item.paletteLabel = "Tabs"
+            item.autovalidates = false
+            if #available(macOS 15.0, *) { item.isHidden = tabs.isEmpty }
+            tabsItem = item
+            tabStrip = strip
+            fitTabStrip()
+            strip.set(labels: tabs.map(tabLabel), names: tabs.map(tabTitle), selected: tabSelection)
+            return item
         case Self.newItemID:
             let item = NSToolbarItem(itemIdentifier: id)
             item.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "New Virtual Mac")
@@ -620,6 +615,19 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
         if hasHome { homeModel.closeSheets() }
+    }
+
+    func windowDidResize(_ notification: Notification) { fitTabStrip() }
+
+    /// The tabs' row takes what the title bar leaves after the window's buttons, Home and the buttons at the right.
+    private func fitTabStrip() {
+        guard let strip = tabStrip, let window else { return }
+        let shown: (NSToolbarItem) -> Bool = { item in if #available(macOS 15.0, *) { return !item.isHidden } else { return true } }
+        let others = (window.toolbar?.items ?? []).filter { $0.itemIdentifier != Self.tabsID && shown($0) }
+            .filter { ![.space, .flexibleSpace].contains($0.itemIdentifier) }
+            .map { max($0.view?.fittingSize.width ?? 0, 36) + 12 }
+            .reduce(0, +)
+        strip.maxVisibleWidth = max(TabStrip.tabWidth, window.frame.width - 90 - others - 40)
     }
 
     func windowDidBecomeKey(_ notification: Notification) {

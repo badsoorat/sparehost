@@ -353,6 +353,7 @@ struct HomeCard: View {
     let selected: Bool
     @ObservedObject var model: HomeModel
     @State private var hover = false
+    @State private var moreHover = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var active
 
@@ -376,11 +377,17 @@ struct HomeCard: View {
                     }
                 }
                 .overlay(alignment: .topTrailing) {
+                    // The whole circle is the button (1.1.1): its backing is part of the label and the label's shape is
+                    // the circle. Before, only the three dots took the click and a press beside them hit the card.
                     Menu { CardMenu(card: card, model: model, hideUnavailable: false) } label: {
-                        Image(systemName: "ellipsis").font(.system(size: 13, weight: .bold)).frame(width: 28, height: 28)
+                        Image(systemName: "ellipsis").font(.system(size: 13, weight: .bold))
+                            .frame(width: 28, height: 28)
+                            .background { CardChipBackground(shape: Circle()) }
+                            .overlay { Circle().fill(Color.primary.opacity(moreHover ? 0.12 : 0)) }
+                            .contentShape(Circle())
                     }
                     .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
-                    .background { CardChipBackground(shape: Circle()) }
+                    .onHover { on in withAnimation(HomeMotion.hover) { moreHover = on } }
                     .fixedSize().padding(8)
                     .help("More")
                     .accessibilityHidden(true)
