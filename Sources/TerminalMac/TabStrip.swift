@@ -7,8 +7,11 @@ import AppKit
 
 @MainActor
 final class TabStrip: NSScrollView {
-    /// One tab's width. Fits about 18 characters of a name with room for the × at its right edge.
-    static let tabWidth: CGFloat = 170
+    /// One tab's width (picked from drawn options, 1.1.2). Fits a name like "Design review" with room for the × at
+    /// its right edge; longer names end in "…".
+    static let tabWidth: CGFloat = 130
+    /// Room between the toolbar's capsule and the tabs, matching Apple's own tab group in a toolbar.
+    static let inset: CGFloat = 0
 
     let control = NSSegmentedControl()
     /// Holds the control (and the × that TabGestures places beside it), so both scroll together.
@@ -23,6 +26,8 @@ final class TabStrip: NSScrollView {
         super.init(frame: NSRect(x: 0, y: 0, width: 200, height: 30))
         control.trackingMode = .selectOne
         control.segmentStyle = .automatic
+        // The size Apple's toolbar group uses on macOS 26 (the picked tab fills the capsule's height); large before it.
+        if #available(macOS 26.0, *) { control.controlSize = .extraLarge } else { control.controlSize = .large }
         control.target = target
         control.action = action
         control.setAccessibilityLabel("Virtual Macs")
@@ -62,9 +67,9 @@ final class TabStrip: NSScrollView {
     private func fit() {
         control.sizeToFit()
         let size = control.frame.size
-        control.frame.origin = .zero
-        holder.frame = NSRect(origin: .zero, size: size)
-        widthConstraint.constant = max(1, min(size.width, maxVisibleWidth))
+        control.frame.origin = NSPoint(x: Self.inset, y: 0)
+        holder.frame = NSRect(x: 0, y: 0, width: size.width + Self.inset * 2, height: size.height)
+        widthConstraint.constant = max(1, min(size.width + Self.inset * 2, maxVisibleWidth))
         heightConstraint.constant = size.height
     }
 
@@ -72,7 +77,7 @@ final class TabStrip: NSScrollView {
     func reveal(_ index: Int) {
         guard control.segmentCount > 0 else { return }
         let width = control.frame.width / CGFloat(control.segmentCount)
-        holder.scrollToVisible(NSRect(x: CGFloat(index) * width, y: 0, width: width, height: control.frame.height))
+        holder.scrollToVisible(NSRect(x: Self.inset + CGFloat(index) * width, y: 0, width: width, height: control.frame.height))
     }
 
     /// A mouse wheel (up and down only) scrolls the row sideways too.
