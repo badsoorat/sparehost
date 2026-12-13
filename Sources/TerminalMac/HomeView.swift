@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import SwiftUI
 import TerminalMacCore
 
@@ -23,6 +24,8 @@ final class HomeModel: ObservableObject {
         let failed: String?
         /// Started or made while two were running: it goes as soon as a place is free.
         var waiting = false
+        /// Its macOS's major version (26), for the face an Off card shows.
+        var major: Int? = nil
         var isRunning: Bool { state.isOn }
         var isOff: Bool { state == .stopped }
     }
@@ -78,7 +81,8 @@ final class HomeModel: ObservableObject {
                         size: HomeSummary.gb(used[name] ?? 0), thumbnail: thumbnail, thumbnailStamp: stamp,
                         progress: failed == nil ? job?.progress.percent.map { $0 / 100 } : nil,
                         progressNote: failed == nil ? job.map { [$0.progress.status, $0.progress.amount].compactMap { $0 }.joined(separator: " · ") } : nil,
-                        failed: failed, waiting: library.isWaiting(name))
+                        failed: failed, waiting: library.isWaiting(name),
+                        major: machine.osVersion.flatMap { Int($0.split(separator: ".").first ?? "") })
         }
         let running = cards.filter { $0.state.isOn || ($0.state == .installing && $0.failed == nil) }.count
         summary = HomeSummary.line(count: library.machines.count, usedBytes: used.values.reduce(0, +), freeBytes: library.freeSpace,
@@ -487,6 +491,7 @@ struct CardThumbnail: View {
     var model: HomeModel?
     static let corner: CGFloat = 10
     @State private var image: NSImage?
+    @State private var soft: NSImage?
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -495,7 +500,9 @@ struct CardThumbnail: View {
             .aspectRatio(16 / 10, contentMode: .fit)
             .overlay {
                 ZStack {
-                    if let image {
+                    if card.isOff {
+                        OffFace(picture: soft, major: card.major).transition(.opacity)
+                    } else if let image {
                         Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).id(card.thumbnailStamp).transition(.opacity)
                     } else {
                         Rectangle().fill(.fill.tertiary)
@@ -509,13 +516,17 @@ struct CardThumbnail: View {
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay {
                 // A hairline only where a shadow can't show the edge: dark mode, and a grey picture-less card.
-                if scheme == .dark || image == nil {
+                if scheme == .dark || image == nil || card.isOff {
                     RoundedRectangle(cornerRadius: corner, style: .continuous)
                         .strokeBorder(scheme == .dark ? Color.white.opacity(0.08) : Color.primary.opacity(0.06), lineWidth: 0.5)
                 }
             }
             .animation(.easeInOut(duration: 0.25), value: card.thumbnailStamp)
+            .animation(.easeInOut(duration: 0.25), value: card.isOff)
             .task(id: card.thumbnailStamp) { image = await ThumbnailCache.image(card.thumbnail, stamp: card.thumbnailStamp) }
+            .task(id: SoftKey(stamp: card.thumbnailStamp, off: card.isOff)) {
+                if card.isOff { soft = await ThumbnailCache.soft(card.thumbnail, stamp: card.thumbnailStamp) }
+            }
     }
 
     /// A virtual Mac being made: its progress, and Stop or Try Again.
@@ -616,6 +627,32 @@ enum ThumbnailCache {
         return image
     }
 
+    private static var softImages: [String: (stamp: Date?, image: NSImage)] = [:]
+    /// The picture softened (blurred, a little less colour) for an Off card's face, made once per picture, off the main
+    /// thread: a blur drawn live on every card would cost on each hover and scroll.
+    static func soft(_ url: URL?, stamp: Date?) async -> NSImage? {
+        guard let url else { return nil }
+        if let cached = softImages[url.path], cached.stamp == stamp { return cached.image }
+        guard let image = await Task.detached(priority: .utility, operation: { blurred(url) }).value else { return nil }
+        softImages[url.path] = (stamp, image)
+        return image
+    }
+
+    nonisolated private static func blurred(_ url: URL) -> NSImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                                                      kCGImageSourceThumbnailMaxPixelSize: 360,
+                                                                      kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
+        else { return nil }
+        let input = CIImage(cgImage: cg)
+        let output = input.clampedToExtent()
+            .applyingGaussianBlur(sigma: Double(cg.width) / 40)
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.8])
+            .cropped(to: input.extent)
+        guard let result = CIContext().createCGImage(output, from: input.extent) else { return nil }
+        return NSImage(cgImage: result, size: NSSize(width: cg.width / 2, height: cg.height / 2))
+    }
+
     /// For the shut-down box's small pictures: the cached copy if there is one.
     static func cached(_ url: URL?) -> NSImage? { url.flatMap { images[$0.path]?.image } }
 
@@ -628,6 +665,41 @@ enum ThumbnailCache {
         return NSImage(cgImage: cg, size: NSSize(width: cg.width / 2, height: cg.height / 2))
     }
 }
+
+/// An Off card's face (1.1.3, picked from a drawn board): its own last screen, softened and dimmed, with "macOS 26" in
+/// the system font. Our own type only: Apple's macOS badges and logo are Apple's artwork and marks, not ours to show.
+/// A virtual Mac that never showed a screen gets our own dark-blue fill under the same words.
+struct OffFace: View {
+    let picture: NSImage?
+    let major: Int?
+    static let fill = LinearGradient(colors: [Color(red: 0.16, green: 0.22, blue: 0.36), Color(red: 0.10, green: 0.12, blue: 0.20)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing)
+
+    var body: some View {
+        GeometryReader { box in
+            let width = box.size.width
+            ZStack {
+                if let picture {
+                    Image(nsImage: picture).resizable().aspectRatio(contentMode: .fill)
+                        .frame(width: width, height: box.size.height).clipped()
+                    Color.black.opacity(0.5)
+                } else {
+                    Self.fill
+                }
+                VStack(spacing: 0) {
+                    Text(verbatim: "macOS").font(.system(size: max(10, width * 0.05), weight: .medium)).foregroundStyle(.white.opacity(0.8))
+                    if let major {
+                        Text(verbatim: "\(major)").font(.system(size: max(28, width * 0.18), weight: .thin)).foregroundStyle(.white)
+                    }
+                }
+                .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
+                .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+private struct SoftKey: Hashable { let stamp: Date?; let off: Bool }
 
 // MARK: - Two are running: shut one down
 
