@@ -6,7 +6,7 @@ final class SettingsCatalogTests: XCTestCase {
         let app = SettingsCatalog.all.filter { $0.scope == .app }.map(\.name)
         let machine = SettingsCatalog.all.filter { $0.scope == .machine }.map(\.name)
         XCTAssertEqual(app, ["toolbar-in-full-screen", "ask-before-closing-tab", "check-updates", "install-updates"])
-        XCTAssertEqual(machine, ["clipboard", "passwordless", "unlocked", "awake", "screen"])
+        XCTAssertEqual(machine, ["clipboard", "sound", "microphone", "passwordless", "unlocked", "awake", "screen"])
     }
 
     func testNamesAreUniqueWithinAScope() {
@@ -21,6 +21,14 @@ final class SettingsCatalogTests: XCTestCase {
         XCTAssertEqual(parsed.machine, "vm1")
         XCTAssertEqual(parsed.setting.name, "clipboard")
         XCTAssertEqual(parsed.value, "on")
+    }
+
+    func testSoundAndMicrophoneAreOnUnlessTurnedOff() throws {
+        for name in ["sound", "microphone"] {
+            let setting = try SettingsCatalog.named(name, scope: .machine)
+            XCTAssertEqual(setting.kind, .pref(key: name, fallback: true))
+            XCTAssertEqual(try SettingsCatalog.parseSet(["vm1", name, "off"]).value, "off")
+        }
     }
 
     func testSetForSparehostItself() throws {

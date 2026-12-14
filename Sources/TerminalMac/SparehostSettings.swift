@@ -260,6 +260,10 @@ final class MachineSettingsModel: ObservableObject {
     @Published var version: String?
     @Published var isOn = false
     @Published var syncClipboard = false
+    /// 1.1.4: this Mac's speakers and microphone, read when it starts.
+    @Published var sound = true
+    @Published var microphone = true
+    @Published var microphoneRefused = false
     @Published var sharp = true
     @Published var memory = ""
     @Published var cores = ""
@@ -283,6 +287,9 @@ final class MachineSettingsModel: ObservableObject {
         version = machine.versionTitle
         isOn = library.runtimes[name] != nil
         syncClipboard = SparehostPrefs.bool(vm: name, "syncClipboard", default: false)
+        sound = SparehostPrefs.bool(vm: name, "sound", default: true)
+        microphone = SparehostPrefs.bool(vm: name, "microphone", default: true)
+        microphoneRefused = MicrophoneAccess.state == .refused
         sharp = machine.displayScale == 2
         memory = "\(machine.memoryGiB) GB"
         cores = "\(machine.cpu)"
@@ -297,6 +304,24 @@ final class MachineSettingsModel: ObservableObject {
         MachineWindowController.containing(name)?.refresh()
     }
 
+    func setSound(_ on: Bool) {
+        SparehostPrefs.set(on, vm: name, "sound")
+        sound = on
+    }
+
+    /// Turning it on asks macOS about the microphone now, if it never has, so the box comes while the user is here.
+    func setMicrophone(_ on: Bool) {
+        SparehostPrefs.set(on, vm: name, "microphone")
+        microphone = on
+        guard on, MicrophoneAccess.state == .notAsked else { return }
+        Task { @MainActor in
+            await MicrophoneAccess.settle(limit: 600)
+            microphoneRefused = MicrophoneAccess.state == .refused
+        }
+    }
+
+    /// Said under Sound and Microphone: a change applies when it starts.
+    var soundNote: String { isOn ? "Applies the next time it starts." : "" }
 
     /// 2x (Retina) or 1x: applies at the next start, so only while it is off.
     func setSharp(_ on: Bool) {
@@ -469,6 +494,25 @@ struct MachinePane: View {
             } footer: {
                 if !model.guestKnown, !model.guestNote.isEmpty {
                     Label(model.guestNote, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            Section {
+                Toggle(isOn: Binding(get: { model.sound }, set: { model.setSound($0) })) {
+                    Text("Sound")
+                    Text("Plays through this Mac's speakers. " + model.soundNote)
+                }
+                Toggle(isOn: Binding(get: { model.microphone }, set: { model.setMicrophone($0) })) {
+                    Text("Microphone")
+                    Text("Hears this Mac's microphone, for meetings and dictation. " + model.soundNote)
+                }
+            } footer: {
+                if model.microphone, model.microphoneRefused {
+                    HStack(alignment: .firstTextBaseline) {
+                        Label("macOS doesn't let Sparehost use the microphone, so virtual Macs hear nothing.", systemImage: "mic.slash")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Open Privacy Settings") { NSWorkspace.shared.open(MicrophoneAccess.privacyPage) }
+                    }
                 }
             }
             Section {

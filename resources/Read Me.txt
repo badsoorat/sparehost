@@ -42,6 +42,11 @@ Copied files stay on their own Mac. Set up once in each virtual Mac: open Finder
 /Volumes/My Shared Files/tools and open Sparehost Companion. It then runs in the background there and opens at
 every login.
 
+Sound and microphone (1.1.4): every virtual Mac plays through this Mac's speakers and hears its microphone, at the
+same time as this Mac, so you can join a meeting from a virtual Mac. macOS asks once whether Sparehost may use the
+microphone. A virtual Mac's settings turn Sound or Microphone off; a change applies the next time it starts. Screen
+sharing in a meeting shares the virtual Mac's own screen; macOS inside it asks once to allow the browser.
+
 Updates: Sparehost checks for a new version once a day, downloads it quietly and installs it when you quit.
 Sparehost > Settings > General > Updates turns either off; Sparehost > Check for Updates... checks now.
 

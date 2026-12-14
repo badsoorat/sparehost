@@ -6,7 +6,9 @@ import ClipboardSync
 
 @MainActor
 enum VirtualMachines {
-    static func configuration(_ machine: Machine, at directory: URL, tools: URL?) throws -> VZVirtualMachineConfiguration {
+    /// `sound`: false while macOS is being installed (no one is listening yet, and macOS needn't ask about the
+    /// microphone for it).
+    static func configuration(_ machine: Machine, at directory: URL, tools: URL?, sound: Bool = true) throws -> VZVirtualMachineConfiguration {
         let config = VZVirtualMachineConfiguration()
         config.bootLoader = VZMacOSBootLoader()
         config.cpuCount = machine.cpu
@@ -45,8 +47,34 @@ enum VirtualMachines {
         config.directorySharingDevices = [filesystem]
         // Sync clipboard's direct line (1.0.2): joins this Mac's Sparehost and this virtual Mac only (ClipboardSync).
         config.socketDevices = [VZVirtioSocketDeviceConfiguration()]
+        // 1.1.4: sound, for meetings. Apple's sound device plays through this Mac's speakers and hears its default
+        // microphone, at the same time as this Mac and every other virtual Mac. Each has its own switch (Sound,
+        // Microphone; both on unless turned off), read at every start, so a change applies the next time it starts.
+        if sound, let device = Self.soundDevice(speakers: SparehostPrefs.bool(vm: machine.name, "sound", default: true),
+                                                 microphone: SparehostPrefs.bool(vm: machine.name, "microphone", default: true)) {
+            config.audioDevices = [device]
+        }
         try config.validate()
         return config
+    }
+
+    /// Apple's Virtio sound device with this Mac's speakers and/or its default microphone; nil when both are off.
+    static func soundDevice(speakers: Bool, microphone: Bool) -> VZVirtioSoundDeviceConfiguration? {
+        var streams: [VZVirtioSoundDeviceStreamConfiguration] = []
+        if speakers {
+            let output = VZVirtioSoundDeviceOutputStreamConfiguration()
+            output.sink = VZHostAudioOutputStreamSink()
+            streams.append(output)
+        }
+        if microphone {
+            let input = VZVirtioSoundDeviceInputStreamConfiguration()
+            input.source = VZHostAudioInputStreamSource()
+            streams.append(input)
+        }
+        guard !streams.isEmpty else { return nil }
+        let device = VZVirtioSoundDeviceConfiguration()
+        device.streams = streams
+        return device
     }
 
     static func create(_ args: Arguments, store: Store, retryIncomplete: Bool = false) async throws {
@@ -97,7 +125,7 @@ enum VirtualMachines {
     }
     private static func install(_ original: Machine, at directory: URL, imageURL: URL, store: Store) async throws {
         var machine = original
-        let vm = VZVirtualMachine(configuration: try configuration(machine, at: directory, tools: nil))
+        let vm = VZVirtualMachine(configuration: try configuration(machine, at: directory, tools: nil, sound: false))
         let installer = VZMacOSInstaller(virtualMachine: vm, restoringFromImageAt: imageURL)
         stderr("Installing macOS into '\(machine.name)' (\(machine.cpu) CPUs, \(machine.memoryGiB) GiB RAM, \(machine.diskGiB) GiB sparse disk)…")
         let observation = installer.progress.observe(\.fractionCompleted, options: [.new]) { progress, _ in

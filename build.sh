@@ -117,6 +117,9 @@ P="$NEW/Contents/Info.plist"
   -c "Add :SUPublicEDKey string oxNg6MmGg6o9pdaYJhN+17lRefBZKQVrdGFRTsPf9As=" \
   -c "Add :SUEnableAutomaticChecks bool true" -c "Add :SUAutomaticallyUpdate bool true" \
   -c "Add :SUScheduledCheckInterval integer 86400" "$P" >/dev/null
+# 1.1.4: what macOS shows when it asks whether Sparehost may use the microphone (without it macOS refuses outright).
+# Curly apostrophes: PlistBuddy takes a straight one as a quote and drops it.
+/usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string Sparehost passes this Mac’s microphone to your virtual Macs, so apps inside them can hear you, for meetings and dictation. Each virtual Mac’s settings can turn it off." "$P" >/dev/null
 
 # 4. Sparkle inside the app, without its XPC services (only sandboxed apps need them).
 mkdir -p "$NEW/Contents/Frameworks"

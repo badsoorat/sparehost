@@ -24,7 +24,7 @@ let package = Package(
         .executableTarget(name: "TerminalMac", dependencies: ["TerminalMacCore", "TerminalUI", "CPhoneShim", "ClipboardSync"],
             swiftSettings: [.unsafeFlags(["-F", sparkle])],
             linkerSettings: [.linkedFramework("Virtualization"), .linkedFramework("AppKit"),
-                             .linkedFramework("ScreenCaptureKit"), .linkedFramework("ApplicationServices"), .linkedFramework("ServiceManagement"), .linkedFramework("CoreMedia"),
+                             .linkedFramework("ScreenCaptureKit"), .linkedFramework("ApplicationServices"), .linkedFramework("ServiceManagement"), .linkedFramework("CoreMedia"), .linkedFramework("AVFoundation"),
                              .unsafeFlags(["-F", sparkle, "-framework", "Sparkle", "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
         .testTarget(name: "TerminalMacCoreTests", dependencies: ["TerminalMacCore"])
     ],

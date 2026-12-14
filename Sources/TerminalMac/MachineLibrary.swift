@@ -253,6 +253,11 @@ final class MachineLibrary {
 
     func start(_ name: String) async throws {
         guard runtimes[name] == nil else { return }
+        // 1.1.4: macOS asks about the microphone once, before the first virtual Mac that hears it starts.
+        if SparehostPrefs.bool(vm: name, "microphone", default: true), MicrophoneAccess.state == .notAsked {
+            await MicrophoneAccess.settle()
+            guard runtimes[name] == nil else { return }
+        }
         reload()
         if elsewhere.contains(name) { throw Failure("“\(title(name))” is already running in another Sparehost window.") }
         guard hasPlace(for: name) else { throw TooMany() }

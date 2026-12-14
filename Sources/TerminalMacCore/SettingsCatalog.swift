@@ -29,6 +29,9 @@ public enum SettingsCatalog {
         SettingInfo(name: "check-updates", scope: .app, title: "Check for updates automatically", kind: .updater(key: "SUEnableAutomaticChecks")),
         SettingInfo(name: "install-updates", scope: .app, title: "Install updates automatically", kind: .updater(key: "SUAutomaticallyUpdate")),
         SettingInfo(name: "clipboard", scope: .machine, title: "Sync clipboard", kind: .pref(key: "syncClipboard", fallback: false)),
+        // 1.1.4: Apple's sound device, read when the virtual Mac starts (so a change applies at its next start).
+        SettingInfo(name: "sound", scope: .machine, title: "Sound", kind: .pref(key: "sound", fallback: true)),
+        SettingInfo(name: "microphone", scope: .machine, title: "Microphone", kind: .pref(key: "microphone", fallback: true)),
         SettingInfo(name: "passwordless", scope: .machine, title: "Make it passwordless", kind: .guest),
         SettingInfo(name: "unlocked", scope: .machine, title: "Keep it unlocked", kind: .guest),
         SettingInfo(name: "awake", scope: .machine, title: "Keep it awake", kind: .guest),
