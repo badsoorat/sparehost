@@ -58,7 +58,13 @@ SOURCE_HASH=$(find Package.swift Sources resources skills -type f -print0 | sort
 NEW="$DIST/Sparehost.app.new"
 rm -rf "$NEW"
 mkdir -p "$NEW/Contents/MacOS" "$NEW/Contents/Resources/guest-tools" "$NEW/Contents/Resources/skills"
+# Drop the debug map before signing: it holds the builder's own folder paths (their user name), which must not ship.
+strip_paths() {
+  strip -S -x "$1"
+  if LC_ALL=C grep -aqF "$HOME" "$1"; then echo "${1##*/} still holds this Mac's home folder path: stopping." >&2; exit 1; fi
+}
 cp "$BIN" "$NEW/Contents/MacOS/sparehost"
+strip_paths "$NEW/Contents/MacOS/sparehost"
 ditto "$GUEST" "$NEW/Contents/Resources/guest-tools/TerminalMacGuest.app"
 # Sparehost Companion: the VM's half of Sync clipboard and Make Sparehost passwordless, our own small app beside the
 # release's helper (which stays untouched). No window, no Dock icon, no permissions; signed ad hoc like Sparehost.
@@ -72,6 +78,7 @@ vtool -show-build "$CLIP_BIN" | grep -q "minos 12.0$" || { echo "Sparehost Compa
 CLIP="$NEW/Contents/Resources/guest-tools/Sparehost Companion.app"
 mkdir -p "$CLIP/Contents/MacOS"
 cp "$CLIP_BIN" "$CLIP/Contents/MacOS/sparehost-companion"
+strip_paths "$CLIP/Contents/MacOS/sparehost-companion"
 /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string io.github.badsoorat.sparehost.companion" \
   -c "Add :CFBundleName string Sparehost Companion" -c "Add :CFBundleDisplayName string Sparehost Companion" \
   -c "Add :CFBundleExecutable string sparehost-companion" -c "Add :CFBundlePackageType string APPL" \
