@@ -50,31 +50,33 @@ enum VirtualMachines {
         // 1.1.4: sound, for meetings. Apple's sound device plays through this Mac's speakers and hears its default
         // microphone, at the same time as this Mac and every other virtual Mac. Each has its own switch (Sound,
         // Microphone; both on unless turned off), read at every start, so a change applies the next time it starts.
-        if sound, let device = Self.soundDevice(speakers: SparehostPrefs.bool(vm: machine.name, "sound", default: true),
-                                                 microphone: SparehostPrefs.bool(vm: machine.name, "microphone", default: true)) {
-            config.audioDevices = [device]
+        if sound {
+            config.audioDevices = Self.soundDevices(speakers: SparehostPrefs.bool(vm: machine.name, "sound", default: true),
+                                                    microphone: SparehostPrefs.bool(vm: machine.name, "microphone", default: true))
         }
         try config.validate()
         return config
     }
 
-    /// Apple's Virtio sound device with this Mac's speakers and/or its default microphone; nil when both are off.
-    static func soundDevice(speakers: Bool, microphone: Bool) -> VZVirtioSoundDeviceConfiguration? {
-        var streams: [VZVirtioSoundDeviceStreamConfiguration] = []
+    /// Apple's Virtio sound devices: one for this Mac's speakers, one for its default microphone (none when both are off).
+    /// 1.1.4.1: two devices, not one with both streams. With both streams on one device, the guest's sound never started
+    /// when macOS credited the virtual Mac to Sparehost (afplay stuck, nothing reached the speakers). It did work when
+    /// credited to an app that has "Screen & System Audio Recording", which Sparehost doesn't ask for; Apple's engine
+    /// sets a two-way device up with voice processing, the likely reason. Tested 2026-12-15 on a copy credited to
+    /// Sparehost: one device = stuck; two devices = speakers, microphone, and both at once all work, no new permission.
+    static func soundDevices(speakers: Bool, microphone: Bool) -> [VZVirtioSoundDeviceConfiguration] {
+        var devices: [VZVirtioSoundDeviceConfiguration] = []
         if speakers {
             let output = VZVirtioSoundDeviceOutputStreamConfiguration()
             output.sink = VZHostAudioOutputStreamSink()
-            streams.append(output)
+            let device = VZVirtioSoundDeviceConfiguration(); device.streams = [output]; devices.append(device)
         }
         if microphone {
             let input = VZVirtioSoundDeviceInputStreamConfiguration()
             input.source = VZHostAudioInputStreamSource()
-            streams.append(input)
+            let device = VZVirtioSoundDeviceConfiguration(); device.streams = [input]; devices.append(device)
         }
-        guard !streams.isEmpty else { return nil }
-        let device = VZVirtioSoundDeviceConfiguration()
-        device.streams = streams
-        return device
+        return devices
     }
 
     static func create(_ args: Arguments, store: Store, retryIncomplete: Bool = false) async throws {
