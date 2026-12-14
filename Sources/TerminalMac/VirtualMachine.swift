@@ -154,6 +154,11 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
     let mailbox: Mailbox
     private var lock: Int32
     var clipboard: ClipboardSync?   // Sparehost: Sync clipboard, its toggle in the toolbar
+    /// Mute microphone (1.1.4.1): the toolbar's button and `sparehost set NAME mute on|off`, live. Apple's sound device
+    /// can't change while it runs, so Sparehost Companion mutes the microphone inside (MicMute.swift). Off at every start.
+    private(set) var micMuted = false
+    /// Whether it started with a microphone (its Microphone setting, read at the start).
+    let hasMicrophone: Bool
     let exchange: URL
     let log: (String) -> Void
     var loop: Task<Void, Never>?
@@ -179,7 +184,11 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
         guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { close(lock); throw Failure("VM is already running") }
         do {
             mailbox = try Mailbox(directory.appendingPathComponent("host-control"), create: true)
-            vm = VZVirtualMachine(configuration: try VirtualMachines.configuration(machine, at: directory, tools: tools))
+            let configuration = try VirtualMachines.configuration(machine, at: directory, tools: tools)
+            vm = VZVirtualMachine(configuration: configuration)
+            hasMicrophone = configuration.audioDevices.contains { device in
+                (device as? VZVirtioSoundDeviceConfiguration)?.streams.contains { $0 is VZVirtioSoundDeviceInputStreamConfiguration } ?? false
+            }
         } catch { close(lock); throw error }
         super.init()
         vm.delegate = self
@@ -380,11 +389,42 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
         finish(nil)
     }
 
+    /// Mutes its microphone (true) or turns it back on, through Sparehost Companion inside; opens or updates the companion
+    /// first when needed (GuestSwitches.ready), as Sync clipboard does.
+    func setMicMuted(_ muted: Bool) async throws {
+        guard hasMicrophone else {
+            throw Failure("It started without a microphone (its Microphone setting was off). Turn Microphone on in its settings; it applies the next time it starts.")
+        }
+        switch await GuestSwitches.ready(exchange, note: { [log] in log("microphone: \($0)") }) {
+        case .ready: break
+        case .notYet(.unseen), .notYet(.interrupted):
+            throw Failure("Sparehost Companion isn't answering inside it yet. Try again in a few seconds.")
+        case .notYet:
+            throw Failure("It isn't at its desktop yet (locked, not logged in, or on Apple's setup screens). Mute works once it shows its desktop.")
+        case .failed(let why): throw Failure(why)
+        }
+        guard let box = Companion.box(exchange) else { throw Failure("The shared folder is missing") }
+        let reply = try await box.call(Request(action: "mic", arguments: ["muted": String(muted)], timeout: 10))
+        micMuted = reply.values["muted"] == "true"
+        log("microphone: \(micMuted ? "muted" : "on"), inside the virtual Mac")
+        NotificationCenter.default.post(name: MachineLibrary.changed, object: machine.name)
+    }
+
     func handle(_ request: Request) async {
         do {
             var values: [String: String] = [:]
             switch request.action {
             case "status": values = ["name": machine.name, "state": stateName, "pid": String(getpid())]
+            case "mute":
+                // `sparehost set NAME mute on|off`. Answered when done, without holding up the requests behind it.
+                let muted = request.arguments["on"] == "on"
+                Task { @MainActor in
+                    do {
+                        try await self.setMicMuted(muted)
+                        try? self.mailbox.respond(Reply(id: request.id, values: ["mute": self.micMuted ? "on" : "off"]))
+                    } catch { try? self.mailbox.respond(Reply(id: request.id, error: error.localizedDescription)) }
+                }
+                return
             case "show": onShow?()
             case "hide": onHide?()
             case "drive": values = try await GuestDrive.run(request, on: self)

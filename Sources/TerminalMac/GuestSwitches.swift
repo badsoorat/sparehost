@@ -14,8 +14,8 @@ import ClipboardSync
 enum GuestSwitches {
     enum Name: String, CaseIterable { case passwordless, unlocked, awake }
 
-    /// The first companion build that knows Keep it awake, Keep it unlocked and blank passwords.
-    static let neededBuild = 7   // 7: the clipboard's direct line (1.0.2)
+    /// The first companion build that knows everything Sparehost asks of it.
+    static let neededBuild = 8   // 7: the clipboard's direct line (1.0.2); 8: Mute microphone (1.1.4.1)
 
     struct State {
         var passwordless = false
@@ -23,6 +23,8 @@ enum GuestSwitches {
         var awake = false
         var hasPassword = true
         var build = 0
+        /// Mute microphone, live (build 8); not one of the three switches above.
+        var micMuted = false
         func isOn(_ name: Name) -> Bool {
             switch name { case .passwordless: return passwordless; case .unlocked: return unlocked; case .awake: return awake }
         }
@@ -32,7 +34,7 @@ enum GuestSwitches {
         guard let values = await Companion.state(exchange) else { return nil }
         return State(passwordless: values["passwordless"] == "true", unlocked: values["unlocked"] == "true",
                      awake: values["awake"] == "true", hasPassword: values["hasPassword"] != "false",
-                     build: Int(values["build"] ?? "") ?? 0)
+                     build: Int(values["build"] ?? "") ?? 0, micMuted: values["micMuted"] == "true")
     }
 
     /// `notYet`: it can't be opened now (locked or not logged in, or its screen can't be seen): Companion.notYet says

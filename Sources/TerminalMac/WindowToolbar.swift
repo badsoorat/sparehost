@@ -106,6 +106,16 @@ struct ClipboardToggle {
     var openGuest: (@escaping (Companion.Outcome) -> Void) -> Void = { $0(.failed) }
 }
 
+// MARK: - Mute microphone's toggle
+
+/// Mute microphone (1.1.4.1): mutes the virtual Mac's microphone while it runs, at once, through Sparehost Companion
+/// inside (MachineRuntime.setMicMuted). Closures, like ClipboardToggle.
+struct MicToggle {
+    let isMuted: () -> Bool
+    /// Mutes (true) or turns it back on; calls back with nil when done, or with why it couldn't.
+    let set: (Bool, @escaping (String?) -> Void) -> Void
+}
+
 // MARK: - The toolbar
 
 @MainActor
@@ -128,6 +138,12 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     private var timer: Timer?
     private(set) var clipboard: ClipboardToggle?
     private weak var clipboardItem: NSToolbarItemGroup?
+    private(set) var mic: MicToggle?
+    private weak var micItem: NSToolbarItemGroup?
+    /// A mute or unmute on its way to the virtual Mac.
+    private var micBusy = false
+    /// Why the last press didn't work; its tooltip says so until the next press or another virtual Mac.
+    private var micProblem: String?
     private var keyToolbarItems: [NSToolbarItem] = []
     private var clipboardOnSince: Date?
     private var setupShown = false
@@ -148,11 +164,12 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     /// `viaHelper` presses a key chord through the guest helper; used only when `keys` is set to `helper`.
     /// `sharp` says the VM's screen is 2x (Retina); only then does its screen follow the window.
     init(window: NSWindow, view: VZVirtualMachineView?, sharp: Bool = false, clipboard: ClipboardToggle? = nil,
-         vmName: String? = nil, ownsToolbar: Bool = true, viaHelper: @escaping (String) -> Void) {
+         mic: MicToggle? = nil, vmName: String? = nil, ownsToolbar: Bool = true, viaHelper: @escaping (String) -> Void) {
         self.window = window
         self.view = view
         self.sharp = sharp
         self.clipboard = clipboard
+        self.mic = mic
         self.vmName = vmName
         self.ownsToolbar = ownsToolbar
         self.viaHelper = viaHelper
@@ -167,6 +184,7 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
                 self?.buttons.forEach { $0.refresh() }
                 self?.applyFollow()
                 self?.refreshClipboard()
+                self?.refreshMic()
             }
         }
         stderr("toolbar: on (style \(style), keys \(toolbarPrefs.string(forKey: "keys") ?? "view"), screen \(sharp ? "2x" : "1x"))")
@@ -259,20 +277,24 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     nonisolated static let keyItems = ["left", "right", "mission"].map { NSToolbarItem.Identifier("sparehost.toolbar.\($0)") }
     /// Sync clipboard: its own capsule, left of ‹ › ▦ (a space between keeps the two capsules apart).
     nonisolated static let clipboardItemID = NSToolbarItem.Identifier("sparehost.toolbar.clipboard")
+    /// Mute microphone (1.1.4.1): its own capsule, left of Sync clipboard.
+    nonisolated static let micItemID = NSToolbarItem.Identifier("sparehost.toolbar.mic")
 
-    /// the items a window's toolbar puts after its tabs: Sync clipboard, then ‹ › ▦ (or the old looks).
+    /// the items a window's toolbar puts after its tabs: Mute microphone, Sync clipboard, then ‹ › ▦ (or the old looks).
     var trailingItemIdentifiers: [NSToolbarItem.Identifier] {
-        [Self.clipboardItemID, .space] + (style == "macos" ? Self.keyItems : [style == "apple" ? Self.groupItem : Self.pillItem])
+        [Self.micItemID, .space, Self.clipboardItemID, .space]
+            + (style == "macos" ? Self.keyItems : [style == "apple" ? Self.groupItem : Self.pillItem])
     }
 
     /// Points the buttons at the front tab's virtual Mac (nil: its virtual Mac is off, the buttons dim).
-    func retarget(view: VZVirtualMachineView?, sharp: Bool, clipboard: ClipboardToggle?, vmName: String?) {
+    func retarget(view: VZVirtualMachineView?, sharp: Bool, clipboard: ClipboardToggle?, mic: MicToggle?, vmName: String?) {
         let changed = self.view !== view || self.vmName != vmName
         self.view = view
         self.sharp = sharp
         self.clipboard = clipboard
+        self.mic = mic
         self.vmName = vmName
-        if changed { following = nil; setupShown = false; clipboardOnSince = nil }
+        if changed { following = nil; setupShown = false; clipboardOnSince = nil; micProblem = nil }
         applyFollow()
         let on = view != nil
         for item in keyToolbarItems { item.isEnabled = on }
@@ -283,6 +305,11 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
             let isOn = clipboard?.isOn() ?? false
             if isOn, clipboardOnSince == nil { clipboardOnSince = Date() }
             show(clipboardOn: isOn, in: group)
+        }
+        if let group = micItem {
+            group.isEnabled = mic != nil
+            group.subitems.forEach { $0.isEnabled = mic != nil }
+            show(micMuted: mic?.isMuted() ?? false, in: group)
         }
     }
 
@@ -301,8 +328,9 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
 
     nonisolated func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         let clip: [NSToolbarItem.Identifier] = MainActor.assumeIsolated { clipboard != nil } ? [Self.clipboardItemID, .space] : []
-        if style == "macos" { return [.flexibleSpace] + clip + Self.keyItems }
-        return [.flexibleSpace] + clip + [style == "apple" ? Self.groupItem : Self.pillItem]
+        let mic: [NSToolbarItem.Identifier] = MainActor.assumeIsolated { self.mic != nil } ? [Self.micItemID, .space] : []
+        if style == "macos" { return [.flexibleSpace] + mic + clip + Self.keyItems }
+        return [.flexibleSpace] + mic + clip + [style == "apple" ? Self.groupItem : Self.pillItem]
     }
     nonisolated func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar)
@@ -313,6 +341,20 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     }
 
     func makeItem(_ id: NSToolbarItem.Identifier) -> NSToolbarItem? {
+        if id == Self.micItemID, mic != nil || !ownsToolbar {
+            // Like Sync clipboard: Apple's toolbar toggle, drawn selected while the microphone is muted.
+            let group = NSToolbarItemGroup(itemIdentifier: id, images: [Self.micImage(muted: false)],
+                                           selectionMode: .selectAny, labels: ["Mute microphone"],
+                                           target: self, action: #selector(micPressed(_:)))
+            group.label = "Mute microphone"
+            group.autovalidates = false
+            group.subitems.forEach { $0.autovalidates = false }
+            micItem = group
+            group.isEnabled = mic != nil
+            group.subitems.forEach { $0.isEnabled = mic != nil }
+            show(micMuted: mic?.isMuted() ?? false, in: group)
+            return group
+        }
         if id == Self.clipboardItemID, clipboard != nil || !ownsToolbar {
             // Apple's own toolbar toggle: one button in a group that can be selected; macOS draws "on" as selected.
             let group = NSToolbarItemGroup(itemIdentifier: id, images: [Self.clipboardImage(on: false)],
@@ -455,6 +497,51 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
             alert.addButton(withTitle: "OK")
             alert.beginSheetModal(for: window)
         }
+    }
+
+    // MARK: Mute microphone
+
+    static func micImage(muted: Bool) -> NSImage {
+        NSImage(systemSymbolName: muted ? "mic.slash.fill" : "mic.fill",
+                accessibilityDescription: muted ? "Microphone: muted" : "Microphone: on")!
+    }
+
+    private func show(micMuted muted: Bool, in group: NSToolbarItemGroup) {
+        group.setSelected(muted, at: 0)
+        group.subitems.first?.image = Self.micImage(muted: muted)
+        group.subitems.first?.toolTip = micTip(muted: muted)
+    }
+
+    private func micTip(muted: Bool) -> String {
+        guard mic != nil else { return "Mute microphone: for a running virtual Mac that started with its microphone on (its settings)." }
+        if micBusy { return muted ? "Muting the virtual Mac's microphone…" : "Turning the virtual Mac's microphone back on…" }
+        if let micProblem { return "Mute microphone didn't work: \(micProblem)" }
+        return muted ? "Microphone muted: apps in the virtual Mac hear silence. Click to turn it back on."
+                     : "Microphone on: apps in the virtual Mac hear this Mac's microphone. Click to mute it."
+    }
+
+    @objc private func micPressed(_ sender: NSToolbarItemGroup) {
+        guard let mic, !micBusy else { show(micMuted: mic?.isMuted() ?? false, in: sender); return }
+        let muted = sender.isSelected(at: 0)
+        let target = vmName
+        micBusy = true
+        micProblem = nil
+        show(micMuted: muted, in: sender)
+        stderr("toolbar: microphone \(muted ? "mute" : "on")")
+        mic.set(muted) { [weak self] problem in
+            guard let self else { return }
+            self.micBusy = false
+            if let problem { stderr("toolbar: microphone: \(problem)") }
+            guard self.vmName == target else { return }   // another tab is in front now: its own state shows
+            self.micProblem = problem
+            if let group = self.micItem { self.show(micMuted: self.mic?.isMuted() ?? false, in: group) }
+        }
+    }
+
+    /// Every second: the button follows the virtual Mac (`sparehost set NAME mute` changes it too).
+    private func refreshMic() {
+        guard let group = micItem, !micBusy else { return }
+        show(micMuted: mic?.isMuted() ?? false, in: group)
     }
 
     @objc private func itemPressed(_ sender: NSToolbarItem) {

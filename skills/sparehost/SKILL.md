@@ -52,10 +52,11 @@ Every switch in Sparehost ▸ Settings has a command, so you can read and change
 
 ```bash
 sparehost settings                        # Sparehost's own, and the VM names
-sparehost settings NAME                   # one VM's: clipboard, sound, microphone, passwordless, unlocked, awake, screen…
+sparehost settings NAME                   # one VM's: clipboard, sound, microphone, mute, passwordless, unlocked, awake, screen…
 sparehost set NAME clipboard on|off       # Sync clipboard
 sparehost set NAME sound on|off           # this Mac's speakers; applies at the VM's next start
 sparehost set NAME microphone on|off      # this Mac's microphone; applies at the VM's next start
+sparehost set NAME mute on|off            # mutes the VM's microphone now, while it runs (the toolbar's mic button)
 sparehost set NAME passwordless on|off    # removes the VM's macOS password (off: a new one)
 sparehost set NAME unlocked on|off        # no password after sleep; only for a VM that has a password
 sparehost set NAME awake on|off           # no sleep, display stays on, no screen saver

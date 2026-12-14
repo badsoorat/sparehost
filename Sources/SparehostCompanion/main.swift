@@ -1,6 +1,7 @@
-// Sparehost Companion: Sparehost's own small app inside the virtual Mac. It does the virtual Mac's half of four Sparehost
+// Sparehost Companion: Sparehost's own small app inside the virtual Mac. It does the virtual Mac's half of five Sparehost
 // settings: Sync clipboard (ClipboardSync.swift, over a direct line to Sparehost since 1.0.2), Make it passwordless
-// (Passwordless.swift), and Keep it awake and Keep it unlocked (KeepSwitches.swift, 1.0.2). It runs inside the
+// (Passwordless.swift), Keep it awake and Keep it unlocked (KeepSwitches.swift, 1.0.2), and Mute microphone
+// (MicMute.swift, 1.1.4.1). It runs inside the
 // virtual Mac only, with no window and no Dock icon, and needs no permissions. It is its own app, not part of the
 // guest helper, because the helper is terminal-mac's release, signed by them: the virtual Mac's Screen Recording and
 // Accessibility yes belong to that signature, and a changed helper would have to be allowed again.
@@ -94,6 +95,7 @@ final class Agent: NSObject, NSApplicationDelegate {
         }
         if installIfNeeded() { return }
         say("macOS \(GuestOS.version) (\(GuestOS.build))")
+        MicMute.resume()
         // Sync clipboard: the direct line to Sparehost (1.0.2) needs no shared folder, so it starts right away.
         let s = ClipboardSync(side: .guest, build: bundleVersion(Bundle.main.bundleURL), log: say)
         s.run(); sync = s
@@ -193,6 +195,7 @@ final class Agent: NSObject, NSApplicationDelegate {
                 "passwordless": String(Passwordless.isOn), "user": NSUserName(),
                 "hasPassword": String(hasPassword), "awake": String(awake), "unlocked": String(unlocked),
                 "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?",
+                "micMuted": String(MicMute.isMuted),
                 CompanionLink.osVersionKey: GuestOS.version, CompanionLink.osBuildKey: GuestOS.build]))
         case "passwordless", "awake", "unlocked":
             let turnOn = request.arguments["on"] == "true"
@@ -216,6 +219,17 @@ final class Agent: NSObject, NSApplicationDelegate {
                 try? box.respond(Reply(id: request.id, values: [
                     "passwordless": String(Passwordless.isOn), "awake": String(awake), "unlocked": String(unlocked),
                     "hasPassword": String(KeepSwitches.hasPassword()), "steps": lines.joined(separator: "\n")]))
+            }
+        case "mic":
+            // Mute microphone (build 8): muted "true" mutes it, "false" turns it back on. Quick: no password, no script.
+            let mute = request.arguments["muted"] == "true"
+            do {
+                try MicMute.set(mute)
+                say("microphone: \(mute ? "muted" : "on")")
+                try? box.respond(Reply(id: request.id, values: ["muted": String(MicMute.isMuted)]))
+            } catch {
+                say("microphone: \(error.localizedDescription)")
+                try? box.respond(Reply(id: request.id, error: error.localizedDescription))
             }
         default:
             try? box.respond(Reply(id: request.id, error: "Unknown request: \(request.action)"))

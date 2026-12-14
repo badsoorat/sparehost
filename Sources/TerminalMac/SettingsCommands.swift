@@ -27,6 +27,9 @@ enum SettingsApply {
             return loaded.displayScale == 2 ? "sharp" : "standard"
         case .guest:
             return nil
+        case .live:
+            guard let machine, let runtime = MachineLibrary.shared.runtimes[machine] else { return nil }
+            return runtime.micMuted ? "on" : "off"
         }
     }
 
@@ -68,6 +71,8 @@ enum SettingsApply {
             MachineLibrary.shared.reload()
         case .guest:
             throw Failure("\(setting.name) is changed inside the virtual Mac")
+        case .live:
+            throw Failure("\(setting.name) changes while it runs: sparehost set NAME \(setting.name) on|off")
         }
         NotificationCenter.default.post(name: MachineLibrary.changed, object: machine)
     }
@@ -100,14 +105,16 @@ extension CLI {
         out["memory"] = "\(machine.memoryGiB) GB"
         out["cores"] = String(machine.cpu)
         out["disk"] = "up to \(machine.diskGiB) GB"
-        for setting in SettingsCatalog.all where setting.scope == .machine && setting.kind != .guest {
+        for setting in SettingsCatalog.all where setting.scope == .machine && setting.kind != .guest && setting.kind != .live {
             out[setting.name] = SettingsApply.current(setting, machine: name, store: store)
         }
         let guestNames = GuestSwitches.Name.allCases.map(\.rawValue)
+        out["mute"] = "off"   // every start begins with the microphone on
         if !running {
             for key in guestNames { out[key] = "unknown: start it first (sparehost start \(name))" }
         } else if let state = await GuestSwitches.state(try store.directory(name).appendingPathComponent("exchange")) {
             for switchName in GuestSwitches.Name.allCases { out[switchName.rawValue] = state.isOn(switchName) ? "on" : "off" }
+            out["mute"] = state.micMuted ? "on" : "off"
             out["has-password"] = String(state.hasPassword)
             if !state.hasPassword { out["unlocked"] = "unavailable: it has no password, so there's nothing to unlock" }
             if state.build < GuestSwitches.neededBuild { out["companion"] = "updating itself (build \(state.build))" }
@@ -123,6 +130,17 @@ extension CLI {
         let args = try Arguments(input)
         let (machine, setting, value) = try SettingsCatalog.parseSet(args.positionals)
         if let machine { _ = try store.load(machine) }
+        if setting.kind == .live, let machine {
+            // Mute microphone: the process running the virtual Mac does it, through Sparehost Companion inside.
+            let directory = try store.directory(machine)
+            guard runtimeIsLocked(directory) else {
+                throw Failure("“\(machine)” is off. It starts with its microphone on; mute works while it runs.")
+            }
+            let reply = try await Mailbox(directory.appendingPathComponent("host-control"))
+                .call(Request(action: "mute", arguments: ["on": value], timeout: 150))
+            try printJSON(["name": machine, "setting": setting.name, "value": reply.values["mute"] ?? value])
+            return
+        }
         if setting.kind == .guest, let machine {
             try await setGuest(GuestSwitches.Name(rawValue: setting.name)!, on: value == "on", machine: machine)
             return

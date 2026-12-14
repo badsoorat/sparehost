@@ -264,7 +264,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     private func refreshContent() {
         if onHome {
-            bar.retarget(view: nil, sharp: false, clipboard: nil, vmName: nil)
+            bar.retarget(view: nil, sharp: false, clipboard: nil, mic: nil, vmName: nil)
             show(homeView)
             homeModel.reload()
             return
@@ -275,10 +275,11 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
             starting.remove(name)
             show(runtime.view)
             showSetupBanner(FirstSetupJob.isRunning(name))
-            bar.retarget(view: runtime.view, sharp: runtime.machine.displayScale == 2, clipboard: toggle(for: runtime), vmName: name)
+            bar.retarget(view: runtime.view, sharp: runtime.machine.displayScale == 2, clipboard: toggle(for: runtime),
+                         mic: micToggle(for: runtime), vmName: name)
             return
         }
-        bar.retarget(view: nil, sharp: false, clipboard: nil, vmName: name)
+        bar.retarget(view: nil, sharp: false, clipboard: nil, mic: nil, vmName: name)
         stoppedModel.title = library.title(name)
         let version = library.machine(name)?.versionTitle
         stoppedModel.busy = starting.contains(name)
@@ -353,6 +354,19 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
                                    case .failed: done(.failed)
                                    }
                                } })
+    }
+
+    /// Mute microphone (1.1.4.1): nil when it started without a microphone (the button dims).
+    private func micToggle(for runtime: MachineRuntime) -> MicToggle? {
+        guard runtime.hasMicrophone else { return nil }
+        return MicToggle(isMuted: { [weak runtime] in runtime?.micMuted ?? false },
+                         set: { [weak runtime] muted, done in
+                             guard let runtime else { done("It has stopped."); return }
+                             Task { @MainActor in
+                                 do { try await runtime.setMicMuted(muted); done(nil) }
+                                 catch { done(error.localizedDescription) }
+                             }
+                         })
     }
 
     // MARK: Start, close

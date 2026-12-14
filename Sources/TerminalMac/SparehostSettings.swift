@@ -503,7 +503,7 @@ struct MachinePane: View {
                 }
                 Toggle(isOn: Binding(get: { model.microphone }, set: { model.setMicrophone($0) })) {
                     Text("Microphone")
-                    Text("Hears this Mac's microphone, for meetings and dictation. " + model.soundNote)
+                    Text("Hears this Mac's microphone, for meetings and dictation. To mute it while it runs, use the microphone button in its window's toolbar. " + model.soundNote)
                 }
             } footer: {
                 if model.microphone, model.microphoneRefused {

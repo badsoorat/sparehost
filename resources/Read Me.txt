@@ -46,6 +46,9 @@ Sound and microphone (1.1.4): every virtual Mac plays through this Mac's speaker
 same time as this Mac, so you can join a meeting from a virtual Mac. macOS asks once whether Sparehost may use the
 microphone. A virtual Mac's settings turn Sound or Microphone off; a change applies the next time it starts. Screen
 sharing in a meeting shares the virtual Mac's own screen; macOS inside it asks once to allow the browser.
+To mute a virtual Mac's microphone while it runs (1.1.4.1), click the microphone button in its window's toolbar:
+apps in it hear silence at once; click again to turn it back on. Sparehost Companion does this inside the virtual
+Mac, and Sparehost opens it there by itself. This Mac's microphone light stays on while a virtual Mac runs.
 
 Updates: Sparehost checks for a new version once a day, downloads it quietly and installs it when you quit.
 Sparehost > Settings > General > Updates turns either off; Sparehost > Check for Updates... checks now.

@@ -290,7 +290,7 @@ final class CLI {
 
     settings [NAME]             Sparehost's settings, or a virtual Mac's, as JSON
     set NAME SETTING on|off     A virtual Mac's: clipboard, sound, microphone, passwordless, unlocked, awake;
-                                screen sharp|standard (while it's off)
+                                screen sharp|standard (while it's off); mute (while it runs: its microphone, live)
     set SETTING on|off          Sparehost's: toolbar-in-full-screen, ask-before-closing-tab,
                                 check-updates, install-updates
     updates [--check]           Version and update settings; --check checks now (app open)

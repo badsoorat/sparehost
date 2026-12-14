@@ -13,6 +13,9 @@ public struct SettingInfo: Equatable {
         case guest
         /// Sharp (2x) or standard (1x) screen: only while the virtual Mac is off.
         case screen
+        /// Changed while the virtual Mac runs, by the process that runs it (1.1.4.1: Mute microphone); back to off at
+        /// every start.
+        case live
     }
     public let name: String
     public let scope: Scope
@@ -32,6 +35,8 @@ public enum SettingsCatalog {
         // 1.1.4: Apple's sound device, read when the virtual Mac starts (so a change applies at its next start).
         SettingInfo(name: "sound", scope: .machine, title: "Sound", kind: .pref(key: "sound", fallback: true)),
         SettingInfo(name: "microphone", scope: .machine, title: "Microphone", kind: .pref(key: "microphone", fallback: true)),
+        // 1.1.4.1: the toolbar's Mute microphone, live: Sparehost Companion mutes the microphone inside it at once.
+        SettingInfo(name: "mute", scope: .machine, title: "Mute microphone", kind: .live),
         SettingInfo(name: "passwordless", scope: .machine, title: "Make it passwordless", kind: .guest),
         SettingInfo(name: "unlocked", scope: .machine, title: "Keep it unlocked", kind: .guest),
         SettingInfo(name: "awake", scope: .machine, title: "Keep it awake", kind: .guest),
