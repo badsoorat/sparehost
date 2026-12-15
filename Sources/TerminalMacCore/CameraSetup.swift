@@ -50,7 +50,7 @@ public struct CameraProgress: Equatable {
         // 1.1.6: Settings is a window of its own and covers nothing, so nothing here tells the person to close it.
         if starting { return "“\(machine)” is starting. It carries on by itself, with this window open or closed." }
         guard handsInside else { return "It carries on by itself, with this window open or closed." }
-        if step == .allow { return "Sparehost is clicking inside “\(machine)” now: System Settings opens and closes there. Please don't click inside it until this step is done." }
+        if step == .allow || step == .check { return "Sparehost is clicking inside “\(machine)” now: System Settings opens and closes there. Please don't click inside it until this step is done." }
         return "Sparehost is working inside “\(machine)” now: a Terminal window opens and closes there. Please don't click inside it until this step is done."
     }
 }
@@ -82,6 +82,8 @@ public struct CameraFacts: Equatable {
     public var live = false
     /// OBS reads the picture Sparehost sends (CameraGuest's picture server).
     public var picture = false
+    /// Sparehost's clicks for the yes are still going: they end by closing System Settings, after macOS says allowed.
+    public var clicking = false
     public var turn: CameraTurn?
     public var problem: String?
     public init() {}
@@ -120,7 +122,8 @@ public enum CameraView: Equatable {
         if f.finished {
             guard f.wanted else { return .off(running: f.running) }
             guard f.running else { return .ready(running: false) }
-            if f.live { return .ready(running: true) }
+            // The picture can be there a moment before Sparehost's last clicks inside: Ready waits for them.
+            if f.live { return f.clicking ? .working(progress(f)) : .ready(running: true) }
             if let problem = f.problem { return .failed(problem) }
             // Not logged in yet is an ordinary start, not something to ask for.
             if let turn = f.turn, turn != .login { return .yourTurn(turn, progress(f)) }
@@ -152,7 +155,7 @@ public enum CameraView: Equatable {
             return at(.download, f.total > 0 ? Double(f.got) / Double(f.total) : 0, megabytes(f.got, of: f.total))
         }
         // OBS is opened again once after the yes: that is already the last step.
-        if inside, f.ext == .enabled { return at(.check, f.live ? 0.7 : 0.3) }
+        if inside, f.ext == .enabled { return at(.check, f.live ? 0.7 : 0.3, hands: f.clicking) }
         guard f.obs == .running else {
             guard f.connected else {
                 var p = at(.install, 0.1, hands: !f.justStarted)

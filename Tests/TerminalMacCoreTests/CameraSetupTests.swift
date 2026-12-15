@@ -72,6 +72,17 @@ final class CameraSetupTests: XCTestCase {
         XCTAssertEqual(strip?.title, "Setting up the camera · step 3 of 4")
         XCTAssertTrue(strip?.detail.contains("keep your hands off") == true)
         XCTAssertTrue(CameraStrip.isSetup(CameraView.from(f)))
+        // Allowed, but Sparehost still closes System Settings inside (seen on a copy of vm2, 2026-12-15): hands off until
+        // its last click, and only then "keep working".
+        f.ext = .enabled; f.clicking = true
+        strip = CameraStrip.from(CameraView.from(f), machine: "vm1", justDone: false)
+        XCTAssertEqual(strip?.title, "Setting up the camera · step 4 of 4")
+        XCTAssertTrue(strip?.detail.contains("keep your hands off") == true)
+        guard case .working(let last) = CameraView.from(f) else { XCTFail("not working"); return }
+        XCTAssertTrue(last.foot("vm1").contains("System Settings"))
+        f.clicking = false
+        XCTAssertEqual(CameraStrip.from(CameraView.from(f), machine: "vm1", justDone: false)?.detail, "Nothing for you to do. You can keep working.")
+        f.ext = .waiting
         f.turn = .password
         strip = CameraStrip.from(CameraView.from(f), machine: "vm1", justDone: false)
         XCTAssertEqual(strip?.kind, .yourTurn)
@@ -79,6 +90,9 @@ final class CameraSetupTests: XCTestCase {
         f.turn = nil; f.problem = "The download didn't finish: this Mac is offline."
         XCTAssertEqual(CameraStrip.from(CameraView.from(f), machine: "vm1", justDone: false)?.kind, .stopped)
         f.problem = nil; f.finished = true; f.live = true
+        f.ext = .enabled; f.clicking = true        // not Ready before Sparehost's last click inside
+        XCTAssertEqual(CameraStrip.from(CameraView.from(f), machine: "vm1", justDone: true)?.kind, .working)
+        f.clicking = false
         XCTAssertEqual(CameraView.from(f), .ready(running: true))
         XCTAssertEqual(CameraStrip.from(CameraView.from(f), machine: "vm1", justDone: true)?.kind, .done)
         // Set up before: an ordinary start says nothing, and neither does a camera that isn't being set up.

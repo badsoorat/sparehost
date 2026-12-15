@@ -80,12 +80,13 @@ public enum ExtensionState: String, Equatable {
 
 public enum SystemExtensions {
     /// Reads `systemextensionsctl list`: the line with the extension's identifier says "[activated enabled]" once allowed,
-    /// "[activated waiting for user]" before. A line "terminated waiting to uninstall" (an older copy) doesn't count.
+    /// "[activated waiting for user]" before, and "[activated disabled]" once its switch was turned off again: it needs
+    /// the same yes, on the same switch. A line "terminated waiting to uninstall" (an older copy) doesn't count.
     public static func state(of identifier: String, inList list: String) -> ExtensionState {
         var seen = false
         for line in list.split(separator: "\n") where line.contains(identifier) {
             if line.contains("[activated enabled]") { return .enabled }
-            if line.contains("waiting for user") { seen = true }
+            if line.contains("waiting for user") || line.contains("[activated disabled]") { seen = true }
         }
         return seen ? .waiting : .missing
     }
@@ -267,6 +268,12 @@ public enum CameraApproval: Equatable {
     case quitFront
     /// The password box of a virtual Mac that has a password: only the person can answer it.
     case needsPassword
+    /// The OBS Virtual Camera switch. It has its own case because it must not be clicked twice: the second click turns
+    /// the camera off again.
+    case flipSwitch(CGPoint)
+    /// OK on macOS's "Note: Disabling the system extension…": the switch was turned off, by a second click or a person.
+    /// The box covers the sheet until it is closed.
+    case closeNote(CGPoint)
     case nothing
 
     /// `enabled`: macOS already says the extension is allowed. `points`: the screen's size in points (the switch has no
@@ -280,8 +287,16 @@ public enum CameraApproval: Equatable {
            let open = ScreenText.find("Open System Settings", in: boxes) {
             return enabled ? .nothing : .click(open.center)
         }
+        // macOS's note after the switch was turned off; its text wraps, so the start of it is looked for.
+        if ScreenText.contains("Disabling the system", in: boxes),
+           let ok = boxes.filter({ ScreenText.normalized($0.text) == "ok" }).max(by: { $0.rect.midY < $1.rect.midY }) {
+            return .closeNote(ok.center)
+        }
         // The password box the switch brings.
         if ScreenText.contains("System Extensions", in: boxes), ScreenText.contains("Enter your password", in: boxes) {
+            // Allowed already: this box belongs to a second click on the switch, which would turn it off again (a busy Mac
+            // showed the first box only after that click, 2026-12-15).
+            if enabled { return ScreenText.find("Cancel", in: boxes).map { .click($0.center) } ?? .nothing }
             guard !hasPassword else { return .needsPassword }
             guard let ok = boxes.filter({ ScreenText.normalized($0.text) == "ok" }).max(by: { $0.rect.midY < $1.rect.midY }) else { return .nothing }
             return .click(ok.center)
@@ -298,7 +313,7 @@ public enum CameraApproval: Equatable {
             let title = boxes.first { ScreenText.normalized($0.text) == "obs" && $0.rect.midY < line.rect.midY
                 && line.rect.midY - $0.rect.midY < 30 / points.height && abs($0.rect.minX - line.rect.minX) < 20 / points.width }
             let y = title.map { ($0.rect.midY + line.rect.midY) / 2 } ?? (line.rect.midY - 9 / points.height)
-            return .click(CGPoint(x: done.rect.midX - dx, y: y))
+            return .flipSwitch(CGPoint(x: done.rect.midX - dx, y: y))
         }
         // Allowed, the sheet closed: System Settings still in front on Login Items & Extensions.
         if enabled, ScreenText.contains("Login Items & Extensions", in: boxes),

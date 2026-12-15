@@ -12,7 +12,12 @@ final class CameraTests: XCTestCase {
         ScreenTextBox(text, CGRect(x: (x - width / 2) / size.width, y: (y - 8) / size.height, width: width / size.width, height: 16 / size.height))
     }
     func point(_ answer: CameraApproval) -> CGPoint? {
-        if case .click(let p) = answer { return CGPoint(x: (p.x * size.width).rounded(), y: (p.y * size.height).rounded()) }
+        var at: CGPoint?
+        switch answer {
+        case .click(let p), .flipSwitch(let p), .closeNote(let p): at = p
+        default: break
+        }
+        if let p = at { return CGPoint(x: (p.x * size.width).rounded(), y: (p.y * size.height).rounded()) }
         return nil
     }
 
@@ -32,6 +37,9 @@ final class CameraTests: XCTestCase {
         XCTAssertEqual(SystemExtensions.state(of: CameraLink.extensionID, inList: waiting), .waiting)
         XCTAssertEqual(SystemExtensions.state(of: CameraLink.extensionID, inList: enabled), .enabled)
         XCTAssertEqual(SystemExtensions.state(of: CameraLink.extensionID, inList: "0 extension(s)"), .missing)
+        // Its switch was turned off again: it waits for the same yes.
+        let disabled = enabled.replacingOccurrences(of: "[activated enabled]", with: "[activated disabled]")
+        XCTAssertEqual(SystemExtensions.state(of: CameraLink.extensionID, inList: disabled), .waiting)
     }
 
     func testMacOSBoxOpensSystemSettings() {
@@ -48,6 +56,7 @@ final class CameraTests: XCTestCase {
                      box("Camera Extensions", 631, 646), box("OBS Virtual Camera", 624, 661, width: 102)]
         XCTAssertEqual(point(CameraApproval.next(boxes, enabled: false, hasPassword: false, points: size)), CGPoint(x: 802, y: 281))
         XCTAssertEqual(point(CameraApproval.next(boxes, enabled: false, hasPassword: false, points: size, switchNudge: 6)), CGPoint(x: 796, y: 281))
+        guard case .flipSwitch = CameraApproval.next(boxes, enabled: false, hasPassword: false, points: size) else { XCTFail("not the switch"); return }
         // Allowed: Done.
         XCTAssertEqual(point(CameraApproval.next(boxes, enabled: true, hasPassword: false, points: size)), CGPoint(x: 822, y: 577))
     }
@@ -59,6 +68,21 @@ final class CameraTests: XCTestCase {
                      box("Done", 822, 577, width: 36)]
         XCTAssertEqual(point(CameraApproval.next(boxes, enabled: false, hasPassword: false, points: size)), CGPoint(x: 698, y: 419))
         XCTAssertEqual(CameraApproval.next(boxes, enabled: false, hasPassword: true, points: size), .needsPassword)
+        // Allowed already: the box of a second click on the switch, which would turn it off. Cancel, with or without a password.
+        XCTAssertEqual(point(CameraApproval.next(boxes, enabled: true, hasPassword: false, points: size)), CGPoint(x: 581, y: 419))
+        XCTAssertEqual(point(CameraApproval.next(boxes, enabled: true, hasPassword: true, points: size)), CGPoint(x: 581, y: 419))
+    }
+
+    /// Seen on a copy of vm2 on a busy Mac, 2026-12-15: it lies over the Camera Extensions sheet, whose words still show.
+    func testClosesTheDisablingNote() {
+        let boxes = [box("System Settings", 107, 14), box("OBS", 490, 272, width: 26), box("OBS Virtual Camera", 528, 289, width: 102),
+                     box("Note: Disabling the system", 640, 320, width: 180), box("extension will make sure that it will", 640, 336, width: 200),
+                     box("OK", 640, 425, width: 20), box("Done", 822, 577, width: 36)]
+        for enabled in [false, true] {
+            let answer = CameraApproval.next(boxes, enabled: enabled, hasPassword: false, points: size)
+            guard case .closeNote = answer else { XCTFail("not the note"); return }
+            XCTAssertEqual(point(answer), CGPoint(x: 640, y: 425))
+        }
     }
 
     func testQuitsSystemSettingsOnceAllowed() {

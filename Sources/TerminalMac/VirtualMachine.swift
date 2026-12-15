@@ -176,7 +176,7 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
     private(set) var startedAt = Date()
     /// What the camera's set-up waits for the person to do; nil when nothing.
     var cameraTurn: CameraTurn? { didSet { if cameraTurn != oldValue { NotificationCenter.default.post(name: MachineLibrary.changed, object: machine.name) } } }
-    var cameraApproval: Task<Void, Never>?
+    var cameraApproval: Task<Void, Never>? { didSet { if (cameraApproval == nil) != (oldValue == nil) { NotificationCenter.default.post(name: MachineLibrary.changed, object: machine.name) } } }
     var cameraApprovalTried = false
     /// Why the camera's set-up stopped, as Sparehost knows it (Sparehost Companion says its own); nil when it hasn't.
     var cameraProblem: String? { didSet { if cameraProblem != oldValue { NotificationCenter.default.post(name: MachineLibrary.changed, object: machine.name) } } }
@@ -520,6 +520,7 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
         cameraOpener?.cancel(); cameraOpener = nil
         ObsSupply.giveUp(machine.name)
         camera?.stop(); camera = nil
+        ObsSupply.removeDrop(from: exchange)     // left there by a Stop in the middle of copying OBS in
         socketListener = nil        // goes with the stopped virtual Mac's socket device
         direct = nil
         clipboard = nil

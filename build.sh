@@ -23,7 +23,7 @@ SPAREHOST="${VERSION:-1.0.0}"     # the app's own version (release.sh passes VER
 # A fix release 1.2.3.4 → 10203.4: Sparkle compares it part by part, so it is newer than 1.2.3 and older than 1.2.4.
 APP_BUILD="${BUILD_NUMBER:-$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))${BASH_REMATCH[5]:+.$(( 10#${BASH_REMATCH[5]} ))}}"
 SIGN_IDENTITY="${SIGN_IDENTITY:-Sparehost Code Signing}"   # scripts/create-signing-identity.sh makes it; "-" = ad hoc
-CLIP_BUILD=9   # Sparehost Companion's build: raise it when ClipboardSync or SparehostCompanion change, so the copy inside
+CLIP_BUILD=10   # Sparehost Companion's build: raise it when ClipboardSync or SparehostCompanion change, so the copy inside
                # the VM updates itself from the shared folder. 5 = the first public one; 7 = 1.0.2 (Keep it awake,
                # Keep it unlocked, blank passwords, the clipboard's direct line); 8 = 1.1.4.1 (Mute microphone); 9 = 1.1.5 (Camera).
                # GuestSwitches.neededBuild must match.

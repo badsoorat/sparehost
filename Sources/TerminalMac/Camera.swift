@@ -576,8 +576,12 @@ extension MachineRuntime {
             cameraOpener?.cancel(); cameraOpener = nil
             cameraFetch = nil
             ObsSupply.giveUp(machine.name)
+            // While OBS is being copied in from the shared folder its file stays: taken away then, macOS inside kept
+            // looking for it and every later set-up failed ("No such file or directory", a copy of vm2, 2026-12-15).
+            // The copy ends by itself, and the file goes when the virtual Mac stops (finish).
+            let copying = camera?.obsState == .copying
             camera?.turnOff(); camera = nil
-            ObsSupply.removeDrop(from: exchange)
+            if !copying { ObsSupply.removeDrop(from: exchange) }
             cameraProblem = nil; cameraTurn = nil
             log("camera: turned off")
             return
@@ -712,7 +716,12 @@ extension MachineRuntime {
             var idleAfterAllowed = 0
             // After a click on the switch or on OK, no click on the switch until macOS has had time to say it's allowed
             // (the companion looks every 2 seconds): a second click would turn it off again.
+            // Half a minute: on a busy Mac the password box took more than 8 seconds to show, and the second click undid the
+            // first (2026-12-15).
             var noSwitchUntil = Date.distantPast
+            // After macOS's "Disabling" note: no click at all until the companion has looked at the extension again (it looks
+            // every 30 seconds once it was allowed), so an old "allowed" doesn't end the set-up with the camera off.
+            var holdUntil = Date.distantPast
             // macOS shows its box once per request: when it waits for the yes and nothing on screen is the box, the
             // sheet or the password box for 20 seconds, the companion opens the sheet (3 times at most, a minute apart).
             var lastSeen = Date()
@@ -724,6 +733,7 @@ extension MachineRuntime {
                 try? await Task.sleep(nanoseconds: slow ? 5_000_000_000 : 2_000_000_000)
                 guard let self, !Task.isCancelled, let camera = self.camera, !self.stopping, self.vm.state == .running else { return }
                 let enabled = camera.extensionState == .enabled
+                if Date() < holdUntil { lastSeen = Date(); continue }
                 if slow, camera.extensionState == .missing, camera.obsState != .running { break }
                 guard let image = await self.livePicture() else { continue }
                 let boxes = await Task.detached { ScreenText.read(image) }.value
@@ -737,19 +747,25 @@ extension MachineRuntime {
                 case .click(let point):
                     let read = boxes.prefix(5).map(\.text).joined(separator: " · ")
                     let passwordBox = ScreenText.contains("Enter your password", in: boxes)
-                    if passwordBox { noSwitchUntil = Date().addingTimeInterval(15) }
-                    if !enabled, !passwordBox, ScreenText.contains("OBS Virtual Camera", in: boxes), ScreenText.find("Done", in: boxes) != nil {
-                        guard Date() >= noSwitchUntil else { continue }
-                        noSwitchUntil = Date().addingTimeInterval(8)
-                        switchClicks += 1
-                        guard switchClicks <= 3 else {
-                            self.cameraProblem = "Sparehost couldn't switch on OBS Virtual Camera inside it. In the virtual Mac: System Settings ▸ General ▸ Login Items & Extensions ▸ Camera Extensions ▸ OBS Virtual Camera."
-                            self.log("camera: \(self.cameraProblem!)"); return
-                        }
-                    }
-                    self.log("camera: click (it reads: \(read))")
+                    if passwordBox { noSwitchUntil = Date().addingTimeInterval(30) }
+                    self.log("camera: click\(passwordBox ? (enabled ? " Cancel on a second password box" : " OK on the password box") : "") (it reads: \(read))")
                     await driver.click(at: CGPoint(x: point.x * pixels.width, y: point.y * pixels.height), button: .left, count: 1)
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
+                case .flipSwitch(let point):
+                    guard Date() >= noSwitchUntil else { break }
+                    noSwitchUntil = Date().addingTimeInterval(30)
+                    switchClicks += 1
+                    guard switchClicks <= 3 else {
+                        self.cameraProblem = "Sparehost couldn't switch on OBS Virtual Camera inside it. In the virtual Mac: System Settings ▸ General ▸ Login Items & Extensions ▸ Camera Extensions ▸ OBS Virtual Camera."
+                        self.log("camera: \(self.cameraProblem!)"); return
+                    }
+                    self.log("camera: click on the OBS Virtual Camera switch (\(switchClicks) of 3)")
+                    await driver.click(at: CGPoint(x: point.x * pixels.width, y: point.y * pixels.height), button: .left, count: 1)
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                case .closeNote(let point):
+                    self.log("camera: the switch was turned off again; closing macOS's note about it")
+                    await driver.click(at: CGPoint(x: point.x * pixels.width, y: point.y * pixels.height), button: .left, count: 1)
+                    holdUntil = Date().addingTimeInterval(enabled ? 35 : 5)
                 case .quitFront:
                     self.log("camera: allowed; quitting System Settings inside it")
                     if let (modifiers, key) = try? GuestDrive.parse("cmd+q") { await driver.press(key, modifiers: modifiers) }
@@ -815,6 +831,7 @@ enum CameraSetup {
         guard let runtime else { return f }
         f.justStarted = Date().timeIntervalSince(runtime.startedAt) < 60
         f.downloads = runtime.cameraDownloads
+        f.clicking = runtime.cameraApproval != nil
         f.turn = runtime.cameraTurn
         f.problem = runtime.cameraProblem ?? runtime.camera?.guest["problem"]
         if let camera = runtime.camera {
