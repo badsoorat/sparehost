@@ -4,6 +4,8 @@
   <key>com.apple.security.virtualization</key><true/>
   <!-- 1.1.4: the hardened runtime lets the app hear the microphone only with this; virtual Macs' Microphone switch. -->
   <key>com.apple.security.device.audio-input</key><true/>
+  <!-- 1.1.5: the hardened runtime lets the app read the camera only with this; Share camera. -->
+  <key>com.apple.security.device.camera</key><true/>
   <!-- Sparkle.framework, the updater, sits inside the app. Releases are signed with a self-signed certificate, which
        has no Apple Team ID, and the hardened runtime otherwise loads only frameworks from the same Team ID. -->
   <key>com.apple.security.cs.disable-library-validation</key><true/>

@@ -23,9 +23,9 @@ SPAREHOST="${VERSION:-1.0.0}"     # the app's own version (release.sh passes VER
 # A fix release 1.2.3.4 → 10203.4: Sparkle compares it part by part, so it is newer than 1.2.3 and older than 1.2.4.
 APP_BUILD="${BUILD_NUMBER:-$(( 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]} ))${BASH_REMATCH[5]:+.$(( 10#${BASH_REMATCH[5]} ))}}"
 SIGN_IDENTITY="${SIGN_IDENTITY:-Sparehost Code Signing}"   # scripts/create-signing-identity.sh makes it; "-" = ad hoc
-CLIP_BUILD=8   # Sparehost Companion's build: raise it when ClipboardSync or SparehostCompanion change, so the copy inside
+CLIP_BUILD=9   # Sparehost Companion's build: raise it when ClipboardSync or SparehostCompanion change, so the copy inside
                # the VM updates itself from the shared folder. 5 = the first public one; 7 = 1.0.2 (Keep it awake,
-               # Keep it unlocked, blank passwords, the clipboard's direct line); 8 = 1.1.4.1 (Mute microphone).
+               # Keep it unlocked, blank passwords, the clipboard's direct line); 8 = 1.1.4.1 (Mute microphone); 9 = 1.1.5 (Camera).
                # GuestSwitches.neededBuild must match.
 WORK="${WORK:-$HOME/Library/Caches/sparehost-build}"
 
@@ -86,6 +86,11 @@ strip_paths "$CLIP/Contents/MacOS/sparehost-companion"
   -c "Add :CFBundleShortVersionString string $SPAREHOST" -c "Add :CFBundleVersion string $CLIP_BUILD" \
   -c "Add :LSUIElement bool true" -c "Add :LSMinimumSystemVersion string 12.0" \
   "$CLIP/Contents/Info.plist" >/dev/null
+# 1.1.5 (build 9), Camera: OBS's remote control on the virtual Mac's own 127.0.0.1, and the camera list it reads to see
+# whether an app uses OBS Virtual Camera (it never opens a camera; the text is there so macOS never stops it for asking).
+/usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity dict" -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" \
+  -c "Add :NSCameraUsageDescription string Sparehost Companion checks whether an app in this virtual Mac uses its camera. It never records." \
+  "$CLIP/Contents/Info.plist" >/dev/null
 codesign --force --sign - --timestamp=none --options runtime --identifier io.github.badsoorat.sparehost.companion "$CLIP"
 cp -R skills/sparehost "$NEW/Contents/Resources/skills/"
 # The licences of what ships inside the app: Sparehost and terminal-mac's (this repo's LICENSE), and Sparkle's.
@@ -121,6 +126,8 @@ P="$NEW/Contents/Info.plist"
 # 1.1.4: what macOS shows when it asks whether Sparehost may use the microphone (without it macOS refuses outright).
 # Curly apostrophes: PlistBuddy takes a straight one as a quote and drops it.
 /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string Sparehost passes this Mac’s microphone to your virtual Macs, so apps inside them can hear you, for meetings and dictation. Each virtual Mac’s settings can turn it off." "$P" >/dev/null
+# 1.1.5: Share camera sends this Mac’s camera to a virtual Mac (its Camera setting, and the toolbar's camera button).
+/usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string Sparehost passes this Mac’s camera to a virtual Mac while you share it from that virtual Mac’s toolbar, so apps inside it can see you in meetings." "$P" >/dev/null
 
 # 4. Sparkle inside the app, without its XPC services (only sandboxed apps need them).
 mkdir -p "$NEW/Contents/Frameworks"

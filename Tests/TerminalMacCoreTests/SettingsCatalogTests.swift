@@ -6,7 +6,7 @@ final class SettingsCatalogTests: XCTestCase {
         let app = SettingsCatalog.all.filter { $0.scope == .app }.map(\.name)
         let machine = SettingsCatalog.all.filter { $0.scope == .machine }.map(\.name)
         XCTAssertEqual(app, ["toolbar-in-full-screen", "ask-before-closing-tab", "check-updates", "install-updates"])
-        XCTAssertEqual(machine, ["clipboard", "sound", "microphone", "mute", "passwordless", "unlocked", "awake", "screen"])
+        XCTAssertEqual(machine, ["clipboard", "sound", "microphone", "mute", "camera", "share-camera", "passwordless", "unlocked", "awake", "screen"])
     }
 
     func testNamesAreUniqueWithinAScope() {

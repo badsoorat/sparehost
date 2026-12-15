@@ -264,6 +264,10 @@ final class MachineSettingsModel: ObservableObject {
     @Published var sound = true
     @Published var microphone = true
     @Published var microphoneRefused = false
+    /// 1.1.5: a camera through OBS, set up by Sparehost with a button and a bar (CameraSetup, CameraRow).
+    @Published var camera = CameraView.notSetUp(start: false, downloads: true)
+    /// macOS doesn't let Sparehost use this Mac's camera, and this virtual Mac has one.
+    @Published var cameraBlocked = false
     @Published var sharp = true
     @Published var memory = ""
     @Published var cores = ""
@@ -290,6 +294,7 @@ final class MachineSettingsModel: ObservableObject {
         sound = SparehostPrefs.bool(vm: name, "sound", default: true)
         microphone = SparehostPrefs.bool(vm: name, "microphone", default: true)
         microphoneRefused = MicrophoneAccess.state == .refused
+        reloadCamera()
         sharp = machine.displayScale == 2
         memory = "\(machine.memoryGiB) GB"
         cores = "\(machine.cpu)"
@@ -319,6 +324,33 @@ final class MachineSettingsModel: ObservableObject {
             microphoneRefused = MicrophoneAccess.state == .refused
         }
     }
+
+    /// Only the camera's row: the download moves it several times a second.
+    func reloadCamera() {
+        let now = CameraSetup.view(name)
+        if now != camera { camera = now }
+        let blocked = CameraSetup.wanted(name) && CameraAccess.state == .refused && !CameraAccess.testPattern
+        if blocked != cameraBlocked { cameraBlocked = blocked }
+    }
+
+    func press(_ button: CameraButton) {
+        stderr("settings: camera, \(button) (\(name))")
+        switch button {
+        case .setUp, .turnOn, .tryAgain: CameraSetup.begin(name)
+        case .stop, .turnOff: CameraSetup.end(name)
+        case .startAndSetUp:
+            CameraSetup.begin(name)
+            // Two run already: Sparehost's question about that shows on Home, so this sheet makes room for it.
+            if !library.hasPlace(for: name) { close() }
+            SparehostApp.shared.open(name, start: true, show: false)
+        case .show:
+            close()
+            SparehostApp.shared.open(name, start: false, show: true)
+        case .privacy: NSWorkspace.shared.open(CameraAccess.privacyPage)
+        }
+        reloadCamera()
+    }
+    private func close() { if let window { window.sheetParent?.endSheet(window) } }
 
     /// Said under Sound and Microphone: a change applies when it starts.
     var soundNote: String { isOn ? "Applies the next time it starts." : "" }
@@ -477,7 +509,13 @@ final class MachineSettingsModel: ObservableObject {
 
 struct MachinePane: View {
     @ObservedObject var model: MachineSettingsModel
+    /// The room on the screen: while the camera sets itself up this is taller than a small screen, and then it scrolls
+    /// instead of pushing Done off the bottom (1.1.5).
+    var tallest: CGFloat = .infinity
     var body: some View {
+        AtMost(height: tallest) { form }.frame(width: 520)
+    }
+    private var form: some View {
         Form {
             Section {
                 Toggle(isOn: Binding(get: { model.syncClipboard }, set: { model.setSyncClipboard($0) })) {
@@ -499,12 +537,14 @@ struct MachinePane: View {
             Section {
                 Toggle(isOn: Binding(get: { model.sound }, set: { model.setSound($0) })) {
                     Text("Sound")
-                    Text("Plays through this Mac's speakers. " + model.soundNote)
+                    Text("Plays through this Mac's speakers. " + (CameraSetup.wanted(model.name) && !model.sound ? "Camera keeps its speakers on: OBS needs them. " : "") + model.soundNote)
                 }
                 Toggle(isOn: Binding(get: { model.microphone }, set: { model.setMicrophone($0) })) {
                     Text("Microphone")
                     Text("Hears this Mac's microphone, for meetings and dictation. To mute it while it runs, use the microphone button in its window's toolbar. " + model.soundNote)
                 }
+                CameraRow(view: model.camera, machine: model.title, press: model.press)
+                if model.cameraBlocked { CameraBlockedRow(press: model.press) }
             } footer: {
                 if model.microphone, model.microphoneRefused {
                     HStack(alignment: .firstTextBaseline) {
@@ -535,9 +575,19 @@ struct MachinePane: View {
         }
         .formStyle(.grouped)
         .toggleStyle(.switch)
-        .scrollDisabled(true)
-        .frame(width: 520)
-        .fixedSize(horizontal: false, vertical: true)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
+/// As tall as its content wants, up to a limit.
+struct AtMost: Layout {
+    let height: CGFloat
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let wanted = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
+        return CGSize(width: wanted.width, height: min(wanted.height, height))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 

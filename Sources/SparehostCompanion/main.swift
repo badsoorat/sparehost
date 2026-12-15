@@ -1,7 +1,7 @@
 // Sparehost Companion: Sparehost's own small app inside the virtual Mac. It does the virtual Mac's half of five Sparehost
 // settings: Sync clipboard (ClipboardSync.swift, over a direct line to Sparehost since 1.0.2), Make it passwordless
-// (Passwordless.swift), Keep it awake and Keep it unlocked (KeepSwitches.swift, 1.0.2), and Mute microphone
-// (MicMute.swift, 1.1.4.1). It runs inside the
+// (Passwordless.swift), Keep it awake and Keep it unlocked (KeepSwitches.swift, 1.0.2), Mute microphone
+// (MicMute.swift, 1.1.4.1), and the virtual Mac's half of Camera (CameraGuest.swift, 1.1.5, through OBS). It runs inside the
 // virtual Mac only, with no window and no Dock icon, and needs no permissions. It is its own app, not part of the
 // guest helper, because the helper is terminal-mac's release, signed by them: the virtual Mac's Screen Recording and
 // Accessibility yes belong to that signature, and a changed helper would have to be allowed again.
@@ -99,6 +99,8 @@ final class Agent: NSObject, NSApplicationDelegate {
         // Sync clipboard: the direct line to Sparehost (1.0.2) needs no shared folder, so it starts right away.
         let s = ClipboardSync(side: .guest, build: bundleVersion(Bundle.main.bundleURL), log: say)
         s.run(); sync = s
+        // Camera (build 9): its own direct line, tried every few seconds; Sparehost listens only when Camera is on.
+        CameraGuest.shared.run()
         if SharedFolder.isReady(control) { start() } else { waitForSharedFolder() }
     }
 

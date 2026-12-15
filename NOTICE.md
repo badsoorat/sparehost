@@ -17,6 +17,13 @@ Updates use [Sparkle](https://github.com/sparkle-project/Sparkle) 2.10.1, under 
 the parts it includes). It isn't in this repo: `scripts/fetch-sparkle.sh` downloads it and checks its SHA-256, and
 the built app carries its licence in `Contents/Resources/Licenses/Sparkle.txt`.
 
+## OBS Studio
+
+When you set up the camera of a virtual Mac, Sparehost downloads [OBS Studio](https://obsproject.com) 33.0.3 from its
+[own releases](https://github.com/obsproject/obs-studio/releases), checks its size, SHA-256 and developer signature,
+and installs it, unchanged, inside that virtual Mac for its virtual camera. OBS is under the GPL, version 2 or later.
+It isn't in this repo or in the app. Sparehost is not made by, or affiliated with, the OBS Project.
+
 ## macOS downloads
 
 Sparehost lists macOS versions using [ipsw.me](https://ipsw.me)'s public list (names, sizes and checksums) and

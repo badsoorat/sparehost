@@ -21,8 +21,32 @@ final class RestoreDownload: NSObject, URLSessionDataDelegate, @unchecked Sendab
     private var continuation: CheckedContinuation<URL, Error>?
     private var signals: [DispatchSourceSignal] = []
 
-    init(destination: URL) {
+    /// What is downloaded, for its messages: "macOS" (an Apple restore image) or "OBS" (1.1.5, the camera).
+    let label: String
+    let item: String
+    /// Whose server, for its messages.
+    private var server: String { label == "macOS" ? "Apple's" : "The \(label) download's" }
+    /// A process told to end deletes the partial file and ends. Off inside the app and a running virtual Mac's process
+    /// (OBS): a download there must never decide how they end.
+    private let endsWithProcess: Bool
+    private let quietLimit: TimeInterval
+    /// Bytes so far and in all, several times a second, on the download's own queue.
+    private let onProgress: ((Int64, Int64) -> Void)?
+    private var lastProgress = Date.distantPast
+    /// The network's own reason, when that is why it stopped.
+    private(set) var networkError: URLError?
+    private var task: URLSessionDataTask?
+    private var stopped = false
+    private let gate = NSLock()
+
+    init(destination: URL, label: String = "macOS", item: String = "macOS installer", endsWithProcess: Bool = true,
+         quietLimit: TimeInterval = 120, onProgress: ((Int64, Int64) -> Void)? = nil) {
         self.destination = destination
+        self.label = label
+        self.item = item
+        self.endsWithProcess = endsWithProcess
+        self.quietLimit = quietLimit
+        self.onProgress = onProgress
         partial = destination.appendingPathExtension("part")
     }
 
@@ -31,36 +55,46 @@ final class RestoreDownload: NSObject, URLSessionDataDelegate, @unchecked Sendab
     func run(from url: URL) async throws -> URL {
         // Builds of 2.0 before this one left URLSession resume notes; they are no use now.
         try? FileManager.default.removeItem(at: destination.appendingPathExtension("resume"))
-        deleteWhenStopped()
-        defer { restoreSignals() }
+        if endsWithProcess { deleteWhenStopped() }
+        defer { if endsWithProcess { restoreSignals() } }
         return try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
             let existing = Self.size(partial)
             var request = URLRequest(url: url)
             if existing > 0 {
                 request.setValue("bytes=\(existing)-", forHTTPHeaderField: "Range")
-                stderr("Resuming the macOS download…")
+                stderr("Resuming the \(label) download…")
             }
             let configuration = URLSessionConfiguration.ephemeral
-            configuration.timeoutIntervalForRequest = 120
+            configuration.timeoutIntervalForRequest = quietLimit
             configuration.timeoutIntervalForResource = 86400
             configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
             configuration.urlCache = nil
             let session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
-            session.dataTask(with: request).resume()
+            let task = session.dataTask(with: request)
+            gate.lock(); self.task = task; let already = stopped; gate.unlock()
+            task.resume()
+            if already { task.cancel() }
         }
+    }
+
+    /// Stopped by the person: the download ends with CancellationError and its partial file is deleted.
+    func stop() {
+        gate.lock(); stopped = true; let task = self.task; gate.unlock()
+        task?.cancel()
     }
 
     // MARK: Stopped means deleted
 
     private func deleteWhenStopped() {
         let partial = self.partial
+        let item = self.item
         for number in Self.stopSignals {
             signal(number, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
             source.setEventHandler {
                 try? FileManager.default.removeItem(at: partial)
-                stderr("Download stopped. Deleted the partly downloaded macOS installer.")
+                stderr("Download stopped. Deleted the partly downloaded \(item).")
                 exit(128 + number)
             }
             source.resume()
@@ -79,14 +113,14 @@ final class RestoreDownload: NSObject, URLSessionDataDelegate, @unchecked Sendab
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         do {
-            guard let http = response as? HTTPURLResponse else { throw Failure("Apple restore-image download failed") }
+            guard let http = response as? HTTPURLResponse else { throw Failure("The \(label) download failed: no answer from its server.") }
             switch http.statusCode {
             case 206:
                 // "bytes 1000-1999/2000": continuing exactly where the partial file ends.
                 let existing = Self.size(partial)
                 guard let range = http.value(forHTTPHeaderField: "Content-Range"),
                       let (start, size) = Self.parse(contentRange: range), start == existing else {
-                    throw Failure("Apple's server didn't continue the download where it stopped. Try again to start it over.")
+                    throw Failure("\(server) server didn't continue the download where it stopped. Try again to start it over.")
                 }
                 let file = try FileHandle(forWritingTo: partial)
                 try file.seekToEnd()
@@ -94,14 +128,14 @@ final class RestoreDownload: NSObject, URLSessionDataDelegate, @unchecked Sendab
             case 200:
                 // A fresh download (or a server that ignored the Range): start the file over.
                 guard FileManager.default.createFile(atPath: partial.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
-                    throw Failure("Sparehost couldn't write the macOS download to \(partial.deletingLastPathComponent().path)")
+                    throw Failure("Sparehost couldn't write the \(label) download to \(partial.deletingLastPathComponent().path)")
                 }
                 handle = try FileHandle(forWritingTo: partial); written = 0; total = max(http.expectedContentLength, 0)
             case 416:
                 try? FileManager.default.removeItem(at: partial)
-                throw Failure("The partly downloaded macOS didn't match Apple's file, so it was deleted. Try again.")
+                throw Failure("The partly downloaded \(item) didn't match its server's file, so it was deleted. Try again.")
             default:
-                throw Failure("Apple's server answered \(http.statusCode) for the macOS download. Try again later.")
+                throw Failure("\(server) server answered \(http.statusCode). Try again later.")
             }
             completionHandler(.allow)
         } catch {
@@ -115,11 +149,12 @@ final class RestoreDownload: NSObject, URLSessionDataDelegate, @unchecked Sendab
         do { try handle.write(contentsOf: data) } catch { failure = error; dataTask.cancel(); return }
         written += Int64(data.count)
         guard total > 0 else { return }
+        if let onProgress, Date().timeIntervalSince(lastProgress) > 0.2 || written == total { lastProgress = Date(); onProgress(written, total) }
         // Every 1%, in GB as Finder and the macOS list count them (the size updates with each 1%).
         let percent = Int(Double(written) / Double(total) * 100)
         if percent != lastPercent {
             lastPercent = percent
-            stderr(String(format: "Downloading macOS: %d%% (%.1f / %.1f GB)", percent, Double(written) / 1e9, Double(total) / 1e9))
+            stderr(String(format: "Downloading \(label): %d%% (%.1f / %.1f GB)", percent, Double(written) / 1e9, Double(total) / 1e9))
         }
     }
 
@@ -128,9 +163,12 @@ final class RestoreDownload: NSObject, URLSessionDataDelegate, @unchecked Sendab
         handle = nil
         session.finishTasksAndInvalidate()
         let result: Result<URL, Error>
-        if let failure { result = .failure(failure) }
-        else if let error { result = .failure(Failure("The macOS download stopped: \(error.localizedDescription) Try again to continue it.")) }
-        else if total > 0, written != total { result = .failure(Failure("The macOS download ended early. Try again to continue it.")) }
+        gate.lock(); let wasStopped = stopped; gate.unlock()
+        networkError = error as? URLError
+        if wasStopped { try? FileManager.default.removeItem(at: partial); result = .failure(CancellationError()) }
+        else if let failure { result = .failure(failure) }
+        else if let error { result = .failure(Failure("The \(label) download stopped: \(error.localizedDescription) Try again to continue it.")) }
+        else if total > 0, written != total { result = .failure(Failure("The \(label) download ended early. Try again to continue it.")) }
         else {
             do {
                 try? FileManager.default.removeItem(at: destination)

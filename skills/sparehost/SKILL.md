@@ -52,11 +52,13 @@ Every switch in Sparehost ▸ Settings has a command, so you can read and change
 
 ```bash
 sparehost settings                        # Sparehost's own, and the VM names
-sparehost settings NAME                   # one VM's: clipboard, sound, microphone, mute, passwordless, unlocked, awake, screen…
+sparehost settings NAME                   # one VM's: clipboard, sound, microphone, mute, camera, share-camera, passwordless, unlocked, awake, screen…
 sparehost set NAME clipboard on|off       # Sync clipboard
 sparehost set NAME sound on|off           # this Mac's speakers; applies at the VM's next start
 sparehost set NAME microphone on|off      # this Mac's microphone; applies at the VM's next start
 sparehost set NAME mute on|off            # mutes the VM's microphone now, while it runs (the toolbar's mic button)
+sparehost set NAME camera on|off          # sets up a camera for the VM, through OBS inside it (off: turns it off)
+sparehost set NAME share-camera on|off    # shows this Mac's camera in the VM now, while it runs: ask the user first
 sparehost set NAME passwordless on|off    # removes the VM's macOS password (off: a new one)
 sparehost set NAME unlocked on|off        # no password after sleep; only for a VM that has a password
 sparehost set NAME awake on|off           # no sleep, display stays on, no screen saver
@@ -69,6 +71,8 @@ sparehost updates [--check]               # --check: Sparehost checks now, in it
 sparehost installers                      # kept macOS installers
 sparehost installers delete BUILD --yes   # deletes one for good: ask the user first
 ```
+
+`camera on` is the same as Set Up Camera in the VM's settings: it downloads OBS once (about 210 MB), then installs it and allows its camera inside the VM, with clicks of Sparehost's own there. Ask the user first, and don't use the VM while it runs. It starts at once in a running VM, else at its next start, and takes about 2 minutes after the download. `camera-state` in `sparehost settings NAME` says which step it is on, what it waits for (the VM's password, its login, a restart), or that it is ready. Apps in the VM then see "OBS Virtual Camera", with a "Camera off" picture until `share-camera` is on. `share-camera` shows the user's real camera: only turn it on when they ask. It is off at every start.
 
 `passwordless`, `unlocked` and `awake` change macOS's own settings inside the running VM. If the VM has a password, the command asks for it on a terminal, for the user to type. You never type a password: when the command says it needs one, ask the user to run that command in Terminal themselves or to use Sparehost ▸ Settings.
 

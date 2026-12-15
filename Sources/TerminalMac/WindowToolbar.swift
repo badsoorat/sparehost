@@ -116,6 +116,21 @@ struct MicToggle {
     let set: (Bool, @escaping (String?) -> Void) -> Void
 }
 
+// MARK: - Share camera's toggle
+
+/// Share camera (1.1.5): sends this Mac's camera to the virtual Mac's OBS Virtual Camera while it is on
+/// (MachineRuntime.setCameraShared). Off at every start. Closures, like MicToggle.
+struct CameraToggle {
+    let isOn: () -> Bool
+    /// Turns it on (true) or off; calls back with nil when done, or with why it couldn't.
+    let set: (Bool, @escaping (String?) -> Void) -> Void
+    /// Where the camera's set-up is (CameraSetup.sentence), for the tip.
+    let status: () -> String
+    /// Whether it has been set up and is on; until then the button opens its settings, where Set Up Camera is.
+    var isReady: () -> Bool = { true }
+    var openSettings: () -> Void = {}
+}
+
 // MARK: - The toolbar
 
 @MainActor
@@ -144,6 +159,10 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     private var micBusy = false
     /// Why the last press didn't work; its tooltip says so until the next press or another virtual Mac.
     private var micProblem: String?
+    private(set) var camera: CameraToggle?
+    private weak var cameraItem: NSToolbarItemGroup?
+    private var cameraBusy = false
+    private var cameraFailure: String?
     private var keyToolbarItems: [NSToolbarItem] = []
     private var clipboardOnSince: Date?
     private var setupShown = false
@@ -164,12 +183,14 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     /// `viaHelper` presses a key chord through the guest helper; used only when `keys` is set to `helper`.
     /// `sharp` says the VM's screen is 2x (Retina); only then does its screen follow the window.
     init(window: NSWindow, view: VZVirtualMachineView?, sharp: Bool = false, clipboard: ClipboardToggle? = nil,
-         mic: MicToggle? = nil, vmName: String? = nil, ownsToolbar: Bool = true, viaHelper: @escaping (String) -> Void) {
+         mic: MicToggle? = nil, camera: CameraToggle? = nil, vmName: String? = nil, ownsToolbar: Bool = true,
+         viaHelper: @escaping (String) -> Void) {
         self.window = window
         self.view = view
         self.sharp = sharp
         self.clipboard = clipboard
         self.mic = mic
+        self.camera = camera
         self.vmName = vmName
         self.ownsToolbar = ownsToolbar
         self.viaHelper = viaHelper
@@ -185,6 +206,7 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
                 self?.applyFollow()
                 self?.refreshClipboard()
                 self?.refreshMic()
+                self?.refreshCamera()
             }
         }
         stderr("toolbar: on (style \(style), keys \(toolbarPrefs.string(forKey: "keys") ?? "view"), screen \(sharp ? "2x" : "1x"))")
@@ -279,22 +301,27 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     nonisolated static let clipboardItemID = NSToolbarItem.Identifier("sparehost.toolbar.clipboard")
     /// Mute microphone (1.1.4.1): its own capsule, left of Sync clipboard.
     nonisolated static let micItemID = NSToolbarItem.Identifier("sparehost.toolbar.mic")
+    /// Share camera (1.1.5): its own capsule, left of Mute microphone.
+    nonisolated static let cameraItemID = NSToolbarItem.Identifier("sparehost.toolbar.camera")
 
-    /// the items a window's toolbar puts after its tabs: Mute microphone, Sync clipboard, then ‹ › ▦ (or the old looks).
+    /// the items a window's toolbar puts after its tabs: Share camera, Mute microphone, Sync clipboard, then ‹ › ▦ (or
+    /// the old looks).
     var trailingItemIdentifiers: [NSToolbarItem.Identifier] {
-        [Self.micItemID, .space, Self.clipboardItemID, .space]
+        [Self.cameraItemID, .space, Self.micItemID, .space, Self.clipboardItemID, .space]
             + (style == "macos" ? Self.keyItems : [style == "apple" ? Self.groupItem : Self.pillItem])
     }
 
     /// Points the buttons at the front tab's virtual Mac (nil: its virtual Mac is off, the buttons dim).
-    func retarget(view: VZVirtualMachineView?, sharp: Bool, clipboard: ClipboardToggle?, mic: MicToggle?, vmName: String?) {
+    func retarget(view: VZVirtualMachineView?, sharp: Bool, clipboard: ClipboardToggle?, mic: MicToggle?,
+                  camera: CameraToggle? = nil, vmName: String?) {
         let changed = self.view !== view || self.vmName != vmName
         self.view = view
         self.sharp = sharp
         self.clipboard = clipboard
         self.mic = mic
+        self.camera = camera
         self.vmName = vmName
-        if changed { following = nil; setupShown = false; clipboardOnSince = nil; micProblem = nil }
+        if changed { following = nil; setupShown = false; clipboardOnSince = nil; micProblem = nil; cameraFailure = nil }
         applyFollow()
         let on = view != nil
         for item in keyToolbarItems { item.isEnabled = on }
@@ -310,6 +337,11 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
             group.isEnabled = mic != nil
             group.subitems.forEach { $0.isEnabled = mic != nil }
             show(micMuted: mic?.isMuted() ?? false, in: group)
+        }
+        if let group = cameraItem {
+            group.isEnabled = camera != nil
+            group.subitems.forEach { $0.isEnabled = camera != nil }
+            show(cameraOn: camera?.isOn() ?? false, in: group)
         }
     }
 
@@ -329,8 +361,9 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     nonisolated func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         let clip: [NSToolbarItem.Identifier] = MainActor.assumeIsolated { clipboard != nil } ? [Self.clipboardItemID, .space] : []
         let mic: [NSToolbarItem.Identifier] = MainActor.assumeIsolated { self.mic != nil } ? [Self.micItemID, .space] : []
-        if style == "macos" { return [.flexibleSpace] + mic + clip + Self.keyItems }
-        return [.flexibleSpace] + mic + clip + [style == "apple" ? Self.groupItem : Self.pillItem]
+        let camera: [NSToolbarItem.Identifier] = MainActor.assumeIsolated { self.camera != nil } ? [Self.cameraItemID, .space] : []
+        if style == "macos" { return [.flexibleSpace] + camera + mic + clip + Self.keyItems }
+        return [.flexibleSpace] + camera + mic + clip + [style == "apple" ? Self.groupItem : Self.pillItem]
     }
     nonisolated func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar)
@@ -341,6 +374,20 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     }
 
     func makeItem(_ id: NSToolbarItem.Identifier) -> NSToolbarItem? {
+        if id == Self.cameraItemID, camera != nil || !ownsToolbar {
+            // Like Mute microphone: Apple's toolbar toggle, drawn selected while this Mac's camera is shared.
+            let group = NSToolbarItemGroup(itemIdentifier: id, images: [Self.cameraImage(on: false)],
+                                           selectionMode: .selectAny, labels: ["Share camera"],
+                                           target: self, action: #selector(cameraPressed(_:)))
+            group.label = "Share camera"
+            group.autovalidates = false
+            group.subitems.forEach { $0.autovalidates = false }
+            cameraItem = group
+            group.isEnabled = camera != nil
+            group.subitems.forEach { $0.isEnabled = camera != nil }
+            show(cameraOn: camera?.isOn() ?? false, in: group)
+            return group
+        }
         if id == Self.micItemID, mic != nil || !ownsToolbar {
             // Like Sync clipboard: Apple's toolbar toggle, drawn selected while the microphone is muted.
             let group = NSToolbarItemGroup(itemIdentifier: id, images: [Self.micImage(muted: false)],
@@ -542,6 +589,60 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     private func refreshMic() {
         guard let group = micItem, !micBusy else { return }
         show(micMuted: mic?.isMuted() ?? false, in: group)
+    }
+
+    // MARK: Share camera
+
+    static func cameraImage(on: Bool) -> NSImage {
+        NSImage(systemSymbolName: on ? "video.fill" : "video.slash.fill",
+                accessibilityDescription: on ? "Camera: shared" : "Camera: not shared")!
+    }
+
+    private func show(cameraOn on: Bool, in group: NSToolbarItemGroup) {
+        group.setSelected(on, at: 0)
+        group.subitems.first?.image = Self.cameraImage(on: on)
+        group.subitems.first?.toolTip = cameraTip(on: on)
+    }
+
+    private func cameraTip(on: Bool) -> String {
+        guard let camera else { return "Share camera: for a running virtual Mac." }
+        if cameraBusy { return on ? "Sharing this Mac's camera…" : "Stopping this Mac's camera…" }
+        if let cameraFailure { return "Share camera didn't work: \(cameraFailure)" }
+        let status = camera.status()
+        if !camera.isReady() { return "Camera: \(status) Click to open its settings." }
+        return (on ? "Camera shared: apps in the virtual Mac see this Mac's camera (OBS Virtual Camera). Click to stop."
+                   : "Camera not shared: apps in the virtual Mac see a “Camera off” picture. Click to share this Mac's camera.")
+            + "\n" + status
+    }
+
+    @objc private func cameraPressed(_ sender: NSToolbarItemGroup) {
+        guard let camera, !cameraBusy else { show(cameraOn: camera?.isOn() ?? false, in: sender); return }
+        if !camera.isReady() {
+            show(cameraOn: false, in: sender)
+            stderr("toolbar: camera: not set up; opening its settings")
+            camera.openSettings()
+            return
+        }
+        let on = sender.isSelected(at: 0)
+        let target = vmName
+        cameraBusy = true
+        cameraFailure = nil
+        show(cameraOn: on, in: sender)
+        stderr("toolbar: camera \(on ? "share" : "stop")")
+        camera.set(on) { [weak self] problem in
+            guard let self else { return }
+            self.cameraBusy = false
+            if let problem { stderr("toolbar: camera: \(problem)") }
+            guard self.vmName == target else { return }
+            self.cameraFailure = problem
+            if let group = self.cameraItem { self.show(cameraOn: self.camera?.isOn() ?? false, in: group) }
+        }
+    }
+
+    /// Every second: the button follows the virtual Mac (`sparehost set NAME share-camera` changes it too).
+    private func refreshCamera() {
+        guard let group = cameraItem, !cameraBusy else { return }
+        show(cameraOn: camera?.isOn() ?? false, in: group)
     }
 
     @objc private func itemPressed(_ sender: NSToolbarItem) {

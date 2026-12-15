@@ -276,7 +276,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
             show(runtime.view)
             showSetupBanner(FirstSetupJob.isRunning(name))
             bar.retarget(view: runtime.view, sharp: runtime.machine.displayScale == 2, clipboard: toggle(for: runtime),
-                         mic: micToggle(for: runtime), vmName: name)
+                         mic: micToggle(for: runtime), camera: cameraToggle(for: runtime), vmName: name)
             return
         }
         bar.retarget(view: nil, sharp: false, clipboard: nil, mic: nil, vmName: name)
@@ -367,6 +367,25 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
                                  catch { done(error.localizedDescription) }
                              }
                          })
+    }
+
+    /// Share camera (1.1.5). Until its camera is set up, the button opens its settings instead, where Set Up Camera is.
+    private func cameraToggle(for runtime: MachineRuntime) -> CameraToggle? {
+        let name = runtime.name
+        return CameraToggle(isOn: { [weak runtime] in runtime?.camera?.share ?? false },
+                            set: { [weak runtime] on, done in
+                                guard let runtime else { done("It has stopped."); return }
+                                Task { @MainActor in
+                                    do { try await runtime.setCameraShared(on); done(nil) }
+                                    catch { done(error.localizedDescription) }
+                                }
+                            },
+                            status: { CameraSetup.sentence(name) },
+                            isReady: { CameraSetup.finished(name) && CameraSetup.wanted(name) },
+                            openSettings: { [weak self] in
+                                guard let window = self?.window, window.attachedSheet == nil else { return }
+                                MachineSettingsSheet.show(name, on: window)
+                            })
     }
 
     // MARK: Start, close

@@ -50,6 +50,13 @@ To mute a virtual Mac's microphone while it runs (1.1.4.1), click the microphone
 apps in it hear silence at once; click again to turn it back on. Sparehost Companion does this inside the virtual
 Mac, and Sparehost opens it there by itself. This Mac's microphone light stays on while a virtual Mac runs.
 
+Camera (1.1.5): be seen in meetings from a virtual Mac. In that virtual Mac's settings, click Set Up Camera (Start and
+Set Up when it's off). Sparehost downloads OBS once (about 210 MB, from OBS's own releases on GitHub), installs it inside
+that virtual Mac, allows its camera there and checks the picture; the bar shows each step, and Stop ends it. If the
+virtual Mac has a password, you type it once, inside it. In a meeting, choose "OBS Virtual Camera". To be seen, click the
+camera button in the window's toolbar; click again to stop. It's off every time a virtual Mac starts, and this Mac's
+camera is only on while you share it. macOS asks once whether Sparehost may use the camera.
+
 Updates: Sparehost checks for a new version once a day, downloads it quietly and installs it when you quit.
 Sparehost > Settings > General > Updates turns either off; Sparehost > Check for Updates... checks now.
 

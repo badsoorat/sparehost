@@ -13,8 +13,8 @@ public struct SettingInfo: Equatable {
         case guest
         /// Sharp (2x) or standard (1x) screen: only while the virtual Mac is off.
         case screen
-        /// Changed while the virtual Mac runs, by the process that runs it (1.1.4.1: Mute microphone); back to off at
-        /// every start.
+        /// Changed while the virtual Mac runs, by the process that runs it (1.1.4.1: Mute microphone; 1.1.5: Share
+        /// camera); back to off at every start.
         case live
     }
     public let name: String
@@ -37,6 +37,10 @@ public enum SettingsCatalog {
         SettingInfo(name: "microphone", scope: .machine, title: "Microphone", kind: .pref(key: "microphone", fallback: true)),
         // 1.1.4.1: the toolbar's Mute microphone, live: Sparehost Companion mutes the microphone inside it at once.
         SettingInfo(name: "mute", scope: .machine, title: "Mute microphone", kind: .live),
+        // 1.1.5: a camera through OBS, set up by Sparehost (the Set Up Camera button; off until then), and the
+        // toolbar's Share camera, live (off at every start).
+        SettingInfo(name: "camera", scope: .machine, title: "Camera", kind: .pref(key: "camera", fallback: false)),
+        SettingInfo(name: "share-camera", scope: .machine, title: "Share camera", kind: .live),
         SettingInfo(name: "passwordless", scope: .machine, title: "Make it passwordless", kind: .guest),
         SettingInfo(name: "unlocked", scope: .machine, title: "Keep it unlocked", kind: .guest),
         SettingInfo(name: "awake", scope: .machine, title: "Keep it awake", kind: .guest),

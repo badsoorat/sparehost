@@ -50,8 +50,10 @@ enum VirtualMachines {
         // 1.1.4: sound, for meetings. Apple's sound device plays through this Mac's speakers and hears its default
         // microphone, at the same time as this Mac and every other virtual Mac. Each has its own switch (Sound,
         // Microphone; both on unless turned off), read at every start, so a change applies the next time it starts.
+        // 1.1.5: Camera brings the speakers device too: OBS doesn't start in a Mac with no sound device at all (test 2.0).
         if sound {
-            config.audioDevices = Self.soundDevices(speakers: SparehostPrefs.bool(vm: machine.name, "sound", default: true),
+            config.audioDevices = Self.soundDevices(speakers: SparehostPrefs.bool(vm: machine.name, "sound", default: true)
+                                                        || SparehostPrefs.bool(vm: machine.name, "camera", default: false),
                                                     microphone: SparehostPrefs.bool(vm: machine.name, "microphone", default: true))
         }
         try config.validate()
@@ -159,6 +161,25 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
     private(set) var micMuted = false
     /// Whether it started with a microphone (its Microphone setting, read at the start).
     let hasMicrophone: Bool
+    /// Camera (1.1.5, Camera.swift): whether its Camera is on (its setting at the start; Set Up Camera and Turn Off change
+    /// it live), and its line.
+    var hasCamera: Bool
+    var camera: CameraBridge?
+    /// Whether it started with speakers: OBS doesn't open in a Mac with no sound device at all (test 2.0), and with only
+    /// a microphone it is untried, so its set-up asks for a restart then too.
+    let hasSpeakers: Bool
+    /// This set-up began without OBS on this Mac, so its bar has a download.
+    var cameraDownloads = false
+    /// The fetch of OBS for it, and the opening of Sparehost Companion, while they go on.
+    var cameraFetch: UUID?
+    var cameraOpener: Task<Void, Never>?
+    private(set) var startedAt = Date()
+    /// What the camera's set-up waits for the person to do; nil when nothing.
+    var cameraTurn: CameraTurn? { didSet { if cameraTurn != oldValue { NotificationCenter.default.post(name: MachineLibrary.changed, object: machine.name) } } }
+    var cameraApproval: Task<Void, Never>?
+    var cameraApprovalTried = false
+    /// Why the camera's set-up stopped, as Sparehost knows it (Sparehost Companion says its own); nil when it hasn't.
+    var cameraProblem: String? { didSet { if cameraProblem != oldValue { NotificationCenter.default.post(name: MachineLibrary.changed, object: machine.name) } } }
     let exchange: URL
     let log: (String) -> Void
     var loop: Task<Void, Never>?
@@ -189,6 +210,10 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
             hasMicrophone = configuration.audioDevices.contains { device in
                 (device as? VZVirtioSoundDeviceConfiguration)?.streams.contains { $0 is VZVirtioSoundDeviceInputStreamConfiguration } ?? false
             }
+            hasSpeakers = configuration.audioDevices.contains { device in
+                (device as? VZVirtioSoundDeviceConfiguration)?.streams.contains { $0 is VZVirtioSoundDeviceOutputStreamConfiguration } ?? false
+            }
+            hasCamera = SparehostPrefs.bool(vm: machine.name, "camera", default: false)
         } catch { close(lock); throw error }
         super.init()
         vm.delegate = self
@@ -207,10 +232,12 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
 
     func start() async throws {
         try await vm.start()
+        startedAt = Date()
         log("VM '\(machine.name)' is running (PID \(getpid())).")
         // 1.0.2.3: its screen view takes frames from the first one, backstage until a tab shows it.
         holdBackstage()
         startClipboard()
+        startCamera()
         loop = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled {
                 do { for request in try mailbox.requests() { await handle(request) } }
@@ -414,7 +441,10 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
         do {
             var values: [String: String] = [:]
             switch request.action {
-            case "status": values = ["name": machine.name, "state": stateName, "pid": String(getpid())]
+            case "status":
+                values = ["name": machine.name, "state": stateName, "pid": String(getpid())]
+                values["shareCamera"] = String(camera?.share == true)
+                values["camera"] = CameraSetup.sentence(machine.name)
             case "mute":
                 // `sparehost set NAME mute on|off`. Answered when done, without holding up the requests behind it.
                 let muted = request.arguments["on"] == "on"
@@ -422,6 +452,16 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
                     do {
                         try await self.setMicMuted(muted)
                         try? self.mailbox.respond(Reply(id: request.id, values: ["mute": self.micMuted ? "on" : "off"]))
+                    } catch { try? self.mailbox.respond(Reply(id: request.id, error: error.localizedDescription)) }
+                }
+                return
+            case "share-camera":
+                // `sparehost set NAME share-camera on|off`, answered when done (macOS may ask about the camera first).
+                let on = request.arguments["on"] == "on"
+                Task { @MainActor in
+                    do {
+                        try await self.setCameraShared(on)
+                        try? self.mailbox.respond(Reply(id: request.id, values: ["share-camera": self.camera?.share == true ? "on" : "off"]))
                     } catch { try? self.mailbox.respond(Reply(id: request.id, error: error.localizedDescription)) }
                 }
                 return
@@ -476,6 +516,10 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
         shutdownAnswering?.cancel(); shutdownAnswering = nil
         backstage?.contentView?.subviews.forEach { $0.removeFromSuperview() }
         if let clipboard { clipboard.setOn(false); clipboard.stop() }
+        cameraApproval?.cancel(); cameraApproval = nil
+        cameraOpener?.cancel(); cameraOpener = nil
+        ObsSupply.giveUp(machine.name)
+        camera?.stop(); camera = nil
         socketListener = nil        // goes with the stopped virtual Mac's socket device
         direct = nil
         clipboard = nil

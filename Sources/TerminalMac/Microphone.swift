@@ -38,7 +38,7 @@ enum MicrophoneAccess {
 }
 
 /// Runs its body the first time only (the answer and the time limit race).
-private final class Once: @unchecked Sendable {
+final class Once: @unchecked Sendable {
     private let lock = NSLock()
     private var done = false
     func run(_ body: () -> Void) {

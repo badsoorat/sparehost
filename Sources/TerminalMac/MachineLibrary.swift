@@ -142,6 +142,7 @@ final class MachineLibrary {
     private var reserved: Set<String> = []
     func reserve(_ name: String) { reserved.insert(name) }
     func unreserve(_ name: String) { reserved.remove(name) }
+    func isReserved(_ name: String) -> Bool { reserved.contains(name) }
     /// Room to start (or set up) one more; `name`'s own reservation doesn't count against it.
     func hasPlace(for name: String? = nil) -> Bool {
         let held = reserved.subtracting(runtimes.keys).subtracting(elsewhere).subtracting(name.map { [$0] } ?? [])

@@ -296,7 +296,7 @@ public final class ClipboardSync {
     }
 
     /// A socket to Sparehost on this virtual Mac's socket device (the host is CID 2), or -1.
-    nonisolated static func connectToHost(_ port: UInt32) -> Int32 {
+    nonisolated public static func connectToHost(_ port: UInt32) -> Int32 {
         let fd = socket(AF_VSOCK, SOCK_STREAM, 0)
         guard fd >= 0 else { return -1 }
         var address = sockaddr_vm()

@@ -15,7 +15,7 @@ enum GuestSwitches {
     enum Name: String, CaseIterable { case passwordless, unlocked, awake }
 
     /// The first companion build that knows everything Sparehost asks of it.
-    static let neededBuild = 8   // 7: the clipboard's direct line (1.0.2); 8: Mute microphone (1.1.4.1)
+    static let neededBuild = 9   // 7: the clipboard's direct line (1.0.2); 8: Mute microphone (1.1.4.1); 9: Camera (1.1.5)
 
     struct State {
         var passwordless = false

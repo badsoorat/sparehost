@@ -773,24 +773,56 @@ struct FreeAPlaceView: View {
 
 @MainActor
 enum MachineSettingsSheet {
+    /// How tall the settings can be: from the window's title bar, where a sheet hangs, to the bottom of its screen, less
+    /// the sheet's own title and Done button. Never so little that nothing can be read.
+    private static func room(under window: NSWindow) -> CGFloat {
+        guard let screen = window.screen ?? NSScreen.main else { return .infinity }
+        let top = window.convertToScreen(window.contentLayoutRect).maxY
+        return max(320, top - screen.visibleFrame.minY - 112)
+    }
+
     static func show(_ name: String, on window: NSWindow) {
         let model = MachineSettingsModel(name: name)
         var sheet: NSWindow!
         let view = VStack(spacing: 0) {
             Text("Settings for “\(model.title)”").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20).padding(.top, 18)
-            MachinePane(model: model)
+            MachinePane(model: model, tallest: room(under: window))
             HStack {
                 Spacer()
                 Button("Done") { window.endSheet(sheet) }.keyboardShortcut(.defaultAction).controlSize(.large)
             }
             .padding(.horizontal, 20).padding(.bottom, 18)
         }
-        sheet = NSWindow(contentViewController: NSHostingController(rootView: view))
+        // The sheet follows its content's height itself (1.1.5): left to SwiftUI, one that grows while it is open comes out
+        // 32 points short, a title bar's height a sheet doesn't have, and its title and Done touch the edges.
+        let host = NSHostingController(rootView: view)
+        host.sizingOptions = []
+        host.safeAreaRegions = []
+        sheet = NSWindow(contentViewController: host)
+        sheet.styleMask = [.titled]
+        let fit = { [weak sheet] in
+            guard let sheet else { return }
+            let height = host.sizeThatFits(in: NSSize(width: 520, height: CGFloat.greatestFiniteMagnitude)).height.rounded(.up)
+            // No animation: an animated frame change here moved the window behind the sheet (a test copy, 2026-12-15).
+            if abs(height - sheet.frame.height) > 0.5 || sheet.sheetParent == nil { sheet.setContentSize(NSSize(width: 520, height: height)) }
+        }
+        fit()
         model.window = sheet
+        let follow = model.objectWillChange.receive(on: RunLoop.main).sink { _ in
+            fit()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: fit)     // once rows that came or went have settled
+        }
         let observer = NotificationCenter.default.addObserver(forName: MachineLibrary.changed, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { model.reload() }
         }
-        window.beginSheet(sheet) { _ in NotificationCenter.default.removeObserver(observer) }
+        // The camera's download moves its bar; nothing else here changes with it.
+        let camera = NotificationCenter.default.addObserver(forName: CameraSetup.movedNote, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { model.reloadCamera() }
+        }
+        window.beginSheet(sheet) { _ in
+            follow.cancel()
+            [observer, camera].forEach(NotificationCenter.default.removeObserver)
+        }
     }
 }

@@ -29,6 +29,7 @@ enum SettingsApply {
             return nil
         case .live:
             guard let machine, let runtime = MachineLibrary.shared.runtimes[machine] else { return nil }
+            if setting.name == "share-camera" { return runtime.camera?.share == true ? "on" : "off" }
             return runtime.micMuted ? "on" : "off"
         }
     }
@@ -38,6 +39,11 @@ enum SettingsApply {
     static func apply(_ setting: SettingInfo, machine: String?, value: String, store: Store) throws {
         let on = value == "on"
         switch setting.kind {
+        case .pref("camera", _):
+            // The same as Set Up Camera (or Turn On) and Turn Off in its settings; live while it runs here.
+            guard let machine else { throw Failure("camera belongs to a virtual Mac") }
+            if on { CameraSetup.begin(machine) } else { CameraSetup.end(machine) }
+            MachineWindowController.containing(machine)?.refresh()
         case .pref(let key, _):
             SparehostPrefs.set(on, vm: machine, key)
             if key == "fullScreenBar" { WindowToolbar.applyFullScreenBar(changed: true) }
@@ -110,7 +116,14 @@ extension CLI {
         }
         let guestNames = GuestSwitches.Name.allCases.map(\.rawValue)
         out["mute"] = "off"   // every start begins with the microphone on
+        out["share-camera"] = "off"   // and with this Mac's camera not shared
+        if running, let status = try? await Mailbox(try store.directory(name).appendingPathComponent("host-control"))
+            .call(Request(action: "status", timeout: 3)), let summary = status.values["camera"] {
+            out["share-camera"] = status.values["shareCamera"] == "true" ? "on" : "off"
+            out["camera-state"] = summary
+        }
         if !running {
+            out["camera-state"] = CameraSetup.sentence(name)
             for key in guestNames { out[key] = "unknown: start it first (sparehost start \(name))" }
         } else if let state = await GuestSwitches.state(try store.directory(name).appendingPathComponent("exchange")) {
             for switchName in GuestSwitches.Name.allCases { out[switchName.rawValue] = state.isOn(switchName) ? "on" : "off" }
@@ -131,14 +144,17 @@ extension CLI {
         let (machine, setting, value) = try SettingsCatalog.parseSet(args.positionals)
         if let machine { _ = try store.load(machine) }
         if setting.kind == .live, let machine {
-            // Mute microphone: the process running the virtual Mac does it, through Sparehost Companion inside.
+            // Mute microphone, Share camera: the process running the virtual Mac does it (the microphone through
+            // Sparehost Companion inside).
             let directory = try store.directory(machine)
             guard runtimeIsLocked(directory) else {
-                throw Failure("“\(machine)” is off. It starts with its microphone on; mute works while it runs.")
+                throw Failure(setting.name == "share-camera"
+                              ? "“\(machine)” is off. Share camera works while it runs, once its camera is set up."
+                              : "“\(machine)” is off. It starts with its microphone on; mute works while it runs.")
             }
             let reply = try await Mailbox(directory.appendingPathComponent("host-control"))
-                .call(Request(action: "mute", arguments: ["on": value], timeout: 150))
-            try printJSON(["name": machine, "setting": setting.name, "value": reply.values["mute"] ?? value])
+                .call(Request(action: setting.name, arguments: ["on": value], timeout: 650))
+            try printJSON(["name": machine, "setting": setting.name, "value": reply.values[setting.name] ?? value])
             return
         }
         if setting.kind == .guest, let machine {
@@ -156,6 +172,11 @@ extension CLI {
         var out = ["setting": setting.name, "value": SettingsApply.current(setting, machine: machine, store: store) ?? value]
         if let machine { out["name"] = machine }
         if setting.kind == .screen { out["note"] = "Applies the next time it starts." }
+        if setting.name == "camera", value == "on", let machine {
+            out["note"] = runtimeIsLocked(try store.directory(machine))
+                ? "It sets itself up now; camera-state in sparehost settings \(machine) says how far it is."
+                : "It sets itself up the next time it starts (sparehost start \(machine)). The first time, Sparehost downloads OBS (210 MB)."
+        }
         try printJSON(out)
     }
 
