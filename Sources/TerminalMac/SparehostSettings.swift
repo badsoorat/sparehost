@@ -249,9 +249,11 @@ enum Companion {
 
 // MARK: - The Settings window
 
-// The Settings window holds Sparehost's own settings (General). Each virtual Mac has its own switches (vm.<name>.…),
-// in a sheet from its card on Home or its tab (MachineSettingsSheet in HomeView.swift), Apple's grouped forms. A switch
-// that needs the virtual Mac running is dimmed with the reason, instead of an alert.
+// One Settings window (1.1.6, as up to 1.0.x): a list at the left with General, Sparehost's own settings, and every
+// virtual Mac, whose own switches (vm.<name>.…) show at the right in Apple's grouped forms. From 1.1.0 to 1.1.5 a
+// virtual Mac's were a sheet over its window, which covered its screen while the camera was set up. A list holds any
+// number of virtual Macs, which 1.0's tab each could not. A switch that needs the virtual Mac running is dimmed with
+// the reason, instead of an alert.
 
 @MainActor
 final class MachineSettingsModel: ObservableObject {
@@ -340,18 +342,14 @@ final class MachineSettingsModel: ObservableObject {
         case .stop, .turnOff: CameraSetup.end(name)
         case .startAndSetUp:
             CameraSetup.begin(name)
-            // Two run already: Sparehost's question about that shows on Home, so this sheet makes room for it.
-            if !library.hasPlace(for: name) { close() }
-            SparehostApp.shared.open(name, start: true, show: false)
+            // Two run already: Sparehost's question about that shows on Home, which this window doesn't cover.
+            SparehostApp.shared.open(name, start: true, show: !library.hasPlace(for: name))
         case .show:
-            close()
             SparehostApp.shared.open(name, start: false, show: true)
         case .privacy: NSWorkspace.shared.open(CameraAccess.privacyPage)
         }
         reloadCamera()
     }
-    private func close() { if let window { window.sheetParent?.endSheet(window) } }
-
     /// Said under Sound and Microphone: a change applies when it starts.
     var soundNote: String { isOn ? "Applies the next time it starts." : "" }
 
@@ -509,13 +507,7 @@ final class MachineSettingsModel: ObservableObject {
 
 struct MachinePane: View {
     @ObservedObject var model: MachineSettingsModel
-    /// The room on the screen: while the camera sets itself up this is taller than a small screen, and then it scrolls
-    /// instead of pushing Done off the bottom (1.1.5).
-    var tallest: CGFloat = .infinity
     var body: some View {
-        AtMost(height: tallest) { form }.frame(width: 520)
-    }
-    private var form: some View {
         Form {
             Section {
                 Toggle(isOn: Binding(get: { model.syncClipboard }, set: { model.setSyncClipboard($0) })) {
@@ -576,18 +568,6 @@ struct MachinePane: View {
         .formStyle(.grouped)
         .toggleStyle(.switch)
         .scrollBounceBehavior(.basedOnSize)
-    }
-}
-
-/// As tall as its content wants, up to a limit.
-struct AtMost: Layout {
-    let height: CGFloat
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let wanted = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) ?? .zero
-        return CGSize(width: wanted.width, height: min(wanted.height, height))
-    }
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -770,19 +750,106 @@ struct GeneralPane: View {
             } header: {
                 Text("Installers")
             } footer: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(model.installersFooter)
-                    // 1.1.0: the per-VM tabs moved to Home (one tab per virtual Mac doesn't fit many).
-                    Text("Each virtual Mac's own settings are on its card in Home: right-click it ▸ Settings….")
-                }.foregroundStyle(.secondary)
+                Text(model.installersFooter).foregroundStyle(.secondary)
             }
         }
         .onAppear { model.reloadInstallers(); model.command = SparehostCommand.status; model.reloadUpdates() }
         .formStyle(.grouped)
         .toggleStyle(.switch)
-        .scrollDisabled(true)
-        .frame(width: 520)
-        .fixedSize(horizontal: false, vertical: true)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
+/// What the list at the left of Settings holds.
+enum SettingsPlace: Hashable {
+    case general
+    case machine(String)
+}
+
+@MainActor
+final class SettingsModel: ObservableObject {
+    struct Row: Identifiable, Equatable {
+        let name: String
+        let title: String
+        let isOn: Bool
+        var id: String { name }
+    }
+    @Published var place: SettingsPlace = .general { didSet { if place != oldValue { placeChanged() } } }
+    @Published var rows: [Row] = []
+    let general = GeneralSettingsModel()
+    /// The chosen virtual Mac's switches; made when it is chosen, so its companion is asked then and not for every one.
+    @Published private(set) var machine: MachineSettingsModel?
+    weak var window: NSWindow? { didSet { general.window = window; machine?.window = window } }
+    private var library: MachineLibrary { .shared }
+
+    func reload() {
+        let now = library.machines.map { Row(name: $0.name, title: $0.title, isOn: library.state($0.name).isOn) }
+        if now != rows { rows = now }
+        // Its virtual Mac was moved to the Trash while its settings showed.
+        if case .machine(let name) = place, library.machine(name) == nil { place = .general }
+        general.reloadInstallers()   // a setup that finishes deletes or keeps its installer
+        general.reloadSwitches()     // `sparehost set` may have changed one (SettingsCommands.swift)
+        machine?.reload()
+        retitle()
+    }
+
+    private func placeChanged() {
+        if case .machine(let name) = place {
+            if machine?.name != name {
+                machine = MachineSettingsModel(name: name)
+                machine?.window = window
+            }
+        } else {
+            machine = nil
+        }
+        retitle()
+    }
+
+    /// The window's title follows what is chosen, as in System Settings.
+    private func retitle() {
+        switch place {
+        case .general: window?.title = "General"
+        case .machine(let name): window?.title = library.title(name)
+        }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var model: SettingsModel
+    var body: some View {
+        HStack(spacing: 0) {
+            List(selection: Binding<SettingsPlace?>(get: { model.place }, set: { if let place = $0 { model.place = place } })) {
+                Label("General", systemImage: "gearshape").tag(SettingsPlace.general)
+                Section("Virtual Macs") {
+                    ForEach(model.rows) { row in
+                        HStack(spacing: 8) {
+                            Label(row.title, systemImage: "macwindow").lineLimit(1)
+                            Spacer(minLength: 4)
+                            if row.isOn {
+                                Circle().fill(.green).frame(width: 7, height: 7).accessibilityHidden(true)
+                            }
+                        }
+                        .tag(SettingsPlace.machine(row.name))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(row.title)
+                        .accessibilityValue(row.isOn ? "On" : "Off")
+                        .help(row.isOn ? "“\(row.title)” is on" : "“\(row.title)” is off")
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+            .frame(width: 210)
+            Divider()
+            Group {
+                if let machine = model.machine {
+                    MachinePane(model: machine).id(machine.name)
+                } else {
+                    GeneralPane(model: model.general)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(minWidth: 760, maxWidth: 760, minHeight: 420, idealHeight: 600, maxHeight: .infinity)
     }
 }
 
@@ -790,54 +857,46 @@ struct GeneralPane: View {
 final class SettingsWindow: NSObject, NSWindowDelegate {
     private static var current: SettingsWindow?
     private let window: NSWindow
-    private let tabs = NSTabViewController()
-    private let general = GeneralSettingsModel()
-    private var observer: NSObjectProtocol?
+    private let model = SettingsModel()
+    private var observers: [NSObjectProtocol] = []
 
-    /// ⌘,: Sparehost's own settings. Each virtual Mac's are a sheet from its card on Home (or its tab's Machine menu):
-    /// since update 3 a Mac can keep any number, too many for a tab each here.
-    static func show() {
-        if current == nil { current = SettingsWindow() }
+    /// ⌘, opens it on General; Settings… on a virtual Mac's card, tab or menu, and its camera button before its camera
+    /// is set up, open it on that virtual Mac. A window of its own: the virtual Mac's screen stays in view beside it.
+    static func show(machine: String? = nil) {
+        let opening = current == nil
+        if opening { current = SettingsWindow() }
         guard let current else { return }
-        current.rebuild()
-        current.window.title = "General"
+        current.model.reload()
+        if let machine, MachineLibrary.shared.machine(machine) != nil { current.model.place = .machine(machine) }
+        else if opening { current.model.place = .general }
+        current.model.reload()
         current.window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
     private override init() {
-        tabs.tabStyle = .toolbar
-        window = NSWindow(contentViewController: tabs)
+        let host = NSHostingController(rootView: SettingsView(model: model))
+        window = NSWindow(contentViewController: host)
         super.init()
-        window.styleMask = [.titled, .closable]
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.isReleasedWhenClosed = false
         window.delegate = self
-        general.window = window
-        let pane = hosting(GeneralPane(model: general))
-        pane.title = "General"   // the window's title follows the chosen pane's, as in System Settings
-        let item = NSTabViewItem(viewController: pane)
-        item.label = "General"
-        item.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
-        tabs.addTabViewItem(item)
+        window.title = "General"
+        window.setContentSize(NSSize(width: 760, height: 600))
         window.center()
-        observer = NotificationCenter.default.addObserver(forName: MachineLibrary.changed, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.rebuild() }
-        }
-    }
-
-    private func hosting<V: View>(_ view: V) -> NSViewController {
-        let controller = NSHostingController(rootView: view)
-        controller.sizingOptions = [.preferredContentSize]
-        return controller
-    }
-
-    private func rebuild() {
-        general.reloadInstallers()   // a setup that finishes deletes or keeps its installer
-        general.reloadSwitches()     // `sparehost set` may have changed one (SettingsCommands.swift)
+        model.window = window
+        observers.append(NotificationCenter.default.addObserver(forName: MachineLibrary.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.model.reload() }
+        })
+        // The camera's download moves its bar; nothing else here changes with it.
+        observers.append(NotificationCenter.default.addObserver(forName: CameraSetup.movedNote, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.model.machine?.reloadCamera() }
+        })
     }
 
     func windowWillClose(_ notification: Notification) {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
         SettingsWindow.current = nil
     }
 }

@@ -208,8 +208,8 @@ final class TabGestures: NSObject, NSMenuDelegate {
     @objc private func start() { if let menuTab { owner?.select(menuTab); owner?.start(menuTab) } }
     @objc private func shutDown() { if let menuTab { owner?.select(menuTab); owner?.shutDownKeepingTab(menuTab) } }
     @objc private func settings() {
-        guard let menuTab, let window = owner?.window, window.attachedSheet == nil else { return }
-        MachineSettingsSheet.show(menuTab, on: window)
+        guard let menuTab else { return }
+        SettingsWindow.show(machine: menuTab)
     }
     @objc private func rename() { if let menuTab, let window = owner?.window { MachineEditing.rename(menuTab, on: window) } }
     @objc private func closeTab() { if let menuTab { owner?.closeTab(menuTab) } }

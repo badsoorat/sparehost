@@ -12,7 +12,8 @@ public enum CameraStep: Int, CaseIterable, Comparable {
         switch self {
         case .download: return "Download OBS"
         case .install: return "Install it inside “\(machine)”"
-        case .allow: return "Allow its camera"
+        // 1.1.6: the name says who acts. "Allow its camera" read like an order to the person, while Sparehost does it.
+        case .allow: return "Sparehost allows the camera inside “\(machine)”"
         case .check: return "Check the picture"
         }
     }
@@ -46,10 +47,11 @@ public struct CameraProgress: Equatable {
 
     /// The line under the steps.
     public func foot(_ machine: String) -> String {
-        if starting { return "“\(machine)” is starting. You can close this window. It carries on by itself." }
-        guard handsInside else { return "You can close this window. It carries on by itself." }
-        if step == .allow { return "System Settings opens inside “\(machine)” and Sparehost clicks Allow there. Please don't click inside it for a moment." }
-        return "Sparehost opens its helper inside “\(machine)” (a Terminal window opens and closes there). Please don't click inside it for a moment."
+        // 1.1.6: Settings is a window of its own and covers nothing, so nothing here tells the person to close it.
+        if starting { return "“\(machine)” is starting. It carries on by itself, with this window open or closed." }
+        guard handsInside else { return "It carries on by itself, with this window open or closed." }
+        if step == .allow { return "Sparehost is clicking inside “\(machine)” now: System Settings opens and closes there. Please don't click inside it until this step is done." }
+        return "Sparehost is working inside “\(machine)” now: a Terminal window opens and closes there. Please don't click inside it until this step is done."
     }
 }
 
@@ -205,6 +207,45 @@ extension CameraTurn {
         case .login: return "Log in, or finish macOS's setup screens. Then it carries on."
         case .covered: return "Finish or close what's on its screen. Then it carries on."
         case .restart: return "It started with Sound off, and OBS needs its speakers. Then it carries on."
+        }
+    }
+}
+
+/// The strip on a virtual Mac's own window while its camera is set up (1.1.6): what moves on its screen is explained
+/// where it is seen, with Settings open or closed.
+public struct CameraStrip: Equatable {
+    public enum Kind: Equatable { case working, yourTurn, stopped, done }
+    public var kind: Kind
+    public var title: String
+    public var detail: String
+    /// The small bar; nil when there is nothing to count.
+    public var fraction: Double?
+
+    /// `justDone`: this set-up ended a moment ago, so Ready is said once. A camera that was set up before starts with
+    /// its virtual Mac and says nothing.
+    public static func from(_ view: CameraView, machine: String, justDone: Bool) -> CameraStrip? {
+        switch view {
+        case .working(let p):
+            let detail = p.handsInside ? "Sparehost is clicking inside. Please keep your hands off until this step is done."
+                : p.starting ? "“\(machine)” is starting. Nothing for you to do."
+                : "Nothing for you to do. You can keep working."
+            return CameraStrip(kind: .working, title: "Setting up the camera · step \(p.step.rawValue + 1) of 4", detail: detail, fraction: p.fraction)
+        case .yourTurn(let turn, _):
+            return CameraStrip(kind: .yourTurn, title: turn.title(machine), detail: turn.detail(machine), fraction: nil)
+        case .failed(let why):
+            return CameraStrip(kind: .stopped, title: "Camera setup stopped", detail: why, fraction: nil)
+        case .ready(running: true) where justDone:
+            return CameraStrip(kind: .done, title: "Camera is ready", detail: "In your meeting app, choose “OBS Virtual Camera”.", fraction: nil)
+        default:
+            return nil
+        }
+    }
+
+    /// A set-up is under way: when this turns to Ready, Ready is said once.
+    public static func isSetup(_ view: CameraView) -> Bool {
+        switch view {
+        case .working, .yourTurn: return true
+        default: return false
         }
     }
 }

@@ -62,6 +62,10 @@ struct CameraRow: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Setting up the camera")
+                // 1.1.6: said at once, so nobody wonders whether a step is theirs.
+                Text(turn == nil ? "Nothing for you to do" : "Needs you")
+                    .font(.caption).padding(.horizontal, 8).padding(.vertical, 2)
+                    .background((turn == nil ? Color.green : Color.orange).opacity(0.2), in: Capsule())
                 Spacer()
                 Button("Stop") { press(.stop) }
             }
@@ -120,7 +124,7 @@ private struct CameraLine<Buttons: View>: View {
 }
 
 /// Apple's bar turns grey whenever its window isn't the active one, which is most of a set-up; this one keeps its colour.
-private struct CameraBar: View {
+struct CameraBar: View {
     let value: Double
     let tint: Color
     @Environment(\.accessibilityReduceMotion) private var still

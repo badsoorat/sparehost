@@ -113,6 +113,8 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
     private weak var tabStrip: TabStrip?
     private lazy var gestures = TabGestures(owner: self)
     private var observer: NSObjectProtocol?
+    private var cameraObserver: NSObjectProtocol?
+    private var sheetObservers: [NSObjectProtocol] = []
     private var library: MachineLibrary { .shared }
 
     /// `home`: the main window, with Home. Without it, a window of tabs (one dragged out).
@@ -150,8 +152,28 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         observer = NotificationCenter.default.addObserver(forName: MachineLibrary.changed, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
+        // The camera's download moves the strip's bar; nothing else here changes with it.
+        cameraObserver = NotificationCenter.default.addObserver(forName: CameraSetup.movedNote, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshCameraStrip() }
+        }
+        // In full screen macOS shows the window's three dots only while the menu bar is down. A sheet opened at that
+        // moment left them stuck on the bar, over the Home button, after the menu bar went back up (seen on macOS 26.6,
+        // 2026-12-15). Under a sheet the dots do nothing, so in full screen they are hidden for as long as it is open.
+        for (name, hide) in [(NSWindow.willBeginSheetNotification, true), (NSWindow.didEndSheetNotification, false),
+                             (NSWindow.didExitFullScreenNotification, false)] {
+            sheetObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.hideWindowButtons(hide) }
+            })
+        }
         Self.all.append(self)
         refresh()
+    }
+
+    private func hideWindowButtons(_ hide: Bool) {
+        guard let window, !hide || window.styleMask.contains(.fullScreen) else { return }
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(kind)?.isHidden = hide
+        }
     }
     required init?(coder: NSCoder) { nil }
 
@@ -227,6 +249,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         refreshHomeItem()
         refreshTabsItem()
         refreshContent()
+        refreshCameraStrip()
         refreshVMButtons()
         window.title = onHome ? "Home" : library.title(selected)
     }
@@ -329,16 +352,98 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         container.addSubview(setupBanner, positioned: .above, relativeTo: nil)
     }
 
+    // MARK: The camera's strip
+
+    /// While a virtual Mac's camera is set up (1.1.6), a strip over the top of its screen says what step it is at and
+    /// who acts, with Settings open or closed: Sparehost opens windows and clicks inside it then, and from 1.1.5 nothing
+    /// on this window said why. The rules are CameraStrip's (TerminalMacCore).
+    private static let stripHeight: CGFloat = 38
+    private let cameraStripModel = CameraStripModel()
+    private lazy var cameraStrip: NSView = NSHostingView(rootView: CameraStripView(model: cameraStripModel))
+    /// Tabs whose camera was being set up at the last look, and until when "Camera is ready" shows on each.
+    private var cameraInSetup: Set<String> = []
+    private var cameraDoneUntil: [String: Date] = [:]
+    /// The window was made taller for the strip, so the virtual Mac's screen keeps its size (a 2x one follows the window).
+    private var grewForStrip = false
+
+    private func refreshCameraStrip() {
+        // Every tab is followed, so Ready is said for a set-up that ended while another tab was in front.
+        for name in tabs {
+            let view = CameraSetup.view(name)
+            if CameraStrip.isSetup(view) { cameraInSetup.insert(name) }
+            else if cameraInSetup.remove(name) != nil, view == .ready(running: true) {
+                cameraDoneUntil[name] = Date().addingTimeInterval(8)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 8.2) { [weak self] in self?.refreshCameraStrip() }
+            }
+        }
+        cameraInSetup.formIntersection(tabs)
+        cameraDoneUntil = cameraDoneUntil.filter { $0.value > Date() }
+        var strip: CameraStrip?
+        if !onHome, library.runtimes[selected] != nil {
+            strip = CameraStrip.from(CameraSetup.view(selected), machine: library.title(selected), justDone: cameraDoneUntil[selected] != nil)
+        }
+        guard let strip else {
+            guard cameraStrip.superview != nil else { return }
+            cameraStrip.removeFromSuperview()
+            resizeForStrip(false)
+            layoutContent()
+            return
+        }
+        let name = selected
+        cameraStripModel.stop = { CameraSetup.end(name) }
+        cameraStripModel.tryAgain = { CameraSetup.begin(name) }
+        if cameraStripModel.strip != strip { cameraStripModel.strip = strip }
+        guard cameraStrip.superview !== container else { return }
+        resizeForStrip(true)
+        container.addSubview(cameraStrip, positioned: .above, relativeTo: nil)
+        layoutContent()
+    }
+
+    /// Where Home or a virtual Mac's screen goes: all of the window, less the strip while it shows.
+    private var contentFrame: NSRect {
+        var frame = container.bounds
+        if cameraStrip.superview === container { frame.size.height = max(0, frame.height - Self.stripHeight) }
+        return frame
+    }
+
+    private func layoutContent() {
+        if let content = container.subviews.first, content !== cameraStrip {
+            content.frame = contentFrame
+            content.autoresizingMask = [.width, .height]
+        }
+        guard cameraStrip.superview === container else { return }
+        cameraStrip.frame = NSRect(x: 0, y: container.bounds.height - Self.stripHeight, width: container.bounds.width, height: Self.stripHeight)
+        cameraStrip.autoresizingMask = [.width, .minYMargin]
+    }
+
+    /// The window grows downward by the strip's height when it comes and gives it back when it goes, where there is room;
+    /// in full screen, or at the bottom of the screen, the virtual Mac's screen gets that much shorter instead.
+    private func resizeForStrip(_ grow: Bool) {
+        guard let window, grow != grewForStrip else { return }
+        guard !window.styleMask.contains(.fullScreen) else { grewForStrip = false; return }
+        var frame = window.frame
+        let height = Self.stripHeight
+        if grow, let screen = window.screen, frame.minY - height < screen.visibleFrame.minY { return }
+        frame.origin.y += grow ? -height : height
+        frame.size.height += grow ? height : -height
+        // The screen inside keeps its height while the window changes, so a 2x virtual Mac's display isn't resized twice.
+        let content = container.subviews.first { $0 !== cameraStrip }
+        content?.autoresizingMask = [.width, .maxYMargin]
+        window.setFrame(frame, display: true)
+        content?.autoresizingMask = [.width, .height]
+        grewForStrip = grow
+    }
+
     private func show(_ view: NSView) {
         guard container.subviews.first !== view else { return }
         // A virtual Mac's view leaving the window goes backstage (1.0.2.3), so its screenshots stay current.
-        for shown in container.subviews {
+        for shown in container.subviews where shown !== cameraStrip {
             if let runtime = MachineLibrary.shared.runtimes.values.first(where: { $0.viewMade && $0.view === shown }) { runtime.leaveWindow() }
             else { shown.removeFromSuperview() }
         }
-        view.frame = container.bounds
+        view.frame = contentFrame
         view.autoresizingMask = [.width, .height]
-        container.addSubview(view)
+        container.addSubview(view, positioned: .below, relativeTo: nil)   // under the camera's strip, when it shows
         if view is VZVirtualMachineView { window?.makeFirstResponder(view) }
     }
 
@@ -382,10 +487,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
                             },
                             status: { CameraSetup.sentence(name) },
                             isReady: { CameraSetup.finished(name) && CameraSetup.wanted(name) },
-                            openSettings: { [weak self] in
-                                guard let window = self?.window, window.attachedSheet == nil else { return }
-                                MachineSettingsSheet.show(name, on: window)
-                            })
+                            openSettings: { SettingsWindow.show(machine: name) })
     }
 
     // MARK: Start, close
@@ -647,6 +749,10 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         gestures.detach()
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
+        if let cameraObserver { NotificationCenter.default.removeObserver(cameraObserver) }
+        cameraObserver = nil
+        sheetObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        sheetObservers = []
         if hasHome { homeModel.closeSheets() }
     }
 
@@ -694,5 +800,56 @@ struct SetupBanner: View {
         .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
         .padding(6)
         .fixedSize()
+    }
+}
+
+/// What the camera's strip shows now, and its two buttons.
+@MainActor
+final class CameraStripModel: ObservableObject {
+    @Published var strip: CameraStrip?
+    var stop: () -> Void = {}
+    var tryAgain: () -> Void = {}
+}
+
+/// The strip over a virtual Mac's screen while its camera is set up: blue while Sparehost works, orange when it waits for
+/// the person or has stopped, green for a few seconds when the camera is ready.
+struct CameraStripView: View {
+    @ObservedObject var model: CameraStripModel
+    var body: some View {
+        if let strip = model.strip {
+            HStack(spacing: 10) {
+                Image(systemName: icon(strip.kind)).foregroundStyle(tint(strip.kind)).accessibilityHidden(true)
+                Text(strip.title).fontWeight(.semibold).lineLimit(1).layoutPriority(2)
+                Text(strip.detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail).layoutPriority(1).help(strip.detail)
+                Spacer(minLength: 8)
+                if let fraction = strip.fraction { CameraBar(value: fraction, tint: .accentColor).frame(width: 120) }
+                if strip.kind == .stopped { Button("Try Again") { model.tryAgain() } }
+                if strip.kind != .done { Button("Stop") { model.stop() }.help("Turns the camera off. What is done so far is kept.") }
+            }
+            .font(.callout)
+            .controlSize(.small)
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(tint(strip.kind).opacity(0.16))
+            .background(Color(nsColor: .windowBackgroundColor))
+            .overlay(alignment: .bottom) { Divider() }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Camera setup")
+        }
+    }
+    private func icon(_ kind: CameraStrip.Kind) -> String {
+        switch kind {
+        case .working: return "video.fill"
+        case .yourTurn: return "hand.raised.fill"
+        case .stopped: return "exclamationmark.triangle.fill"
+        case .done: return "checkmark.circle.fill"
+        }
+    }
+    private func tint(_ kind: CameraStrip.Kind) -> Color {
+        switch kind {
+        case .working: return .accentColor
+        case .yourTurn, .stopped: return .orange
+        case .done: return .green
+        }
     }
 }

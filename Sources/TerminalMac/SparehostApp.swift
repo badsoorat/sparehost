@@ -555,10 +555,10 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     }
 
     @objc func showSettings(_ sender: Any?) { SettingsWindow.show() }
-    /// A virtual Mac's own settings: a sheet over its window.
+    /// A virtual Mac's own settings: the Settings window, on it.
     @objc func showMachineSettings(_ sender: Any?) {
-        guard let name = targetName, let window = front?.window, window.attachedSheet == nil else { return }
-        MachineSettingsSheet.show(name, on: window)
+        guard let name = targetName else { return }
+        SettingsWindow.show(machine: name)
     }
 
     @objc func showHelp(_ sender: Any?) {

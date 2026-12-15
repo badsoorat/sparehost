@@ -47,13 +47,45 @@ final class CameraSetupTests: XCTestCase {
 
     func testTheLineUnderTheSteps() {
         var f = facts { $0.wanted = true; $0.running = true; $0.obsHere = true; $0.justStarted = true }
-        XCTAssertEqual(working(CameraView.from(f))?.foot("vm1"), "“vm1” is starting. You can close this window. It carries on by itself.")
+        XCTAssertEqual(working(CameraView.from(f))?.foot("vm1"), "“vm1” is starting. It carries on by itself, with this window open or closed.")
         f.justStarted = false
         XCTAssertTrue(working(CameraView.from(f))?.foot("vm1").contains("a Terminal window opens and closes there") == true)
         f.connected = true; f.obs = .copying
-        XCTAssertEqual(working(CameraView.from(f))?.foot("vm1"), "You can close this window. It carries on by itself.")
+        XCTAssertEqual(working(CameraView.from(f))?.foot("vm1"), "It carries on by itself, with this window open or closed.")
         f.obs = .running
-        XCTAssertTrue(working(CameraView.from(f))?.foot("vm1").contains("clicks Allow there") == true)
+        XCTAssertTrue(working(CameraView.from(f))?.foot("vm1").contains("Sparehost is clicking inside “vm1” now") == true)
+        // 1.1.6: nothing tells the person to close a window, and the step's name says who acts.
+        XCTAssertFalse(working(CameraView.from(f))?.foot("vm1").contains("close this window") == true)
+        XCTAssertEqual(CameraStep.allow.title("vm1"), "Sparehost allows the camera inside “vm1”")
+    }
+
+    /// 1.1.6: the strip on the virtual Mac's own window.
+    func testTheStripOnTheWindow() {
+        var f = facts { $0.wanted = true; $0.running = true }
+        var strip = CameraStrip.from(CameraView.from(f), machine: "vm1", justDone: false)
+        XCTAssertEqual(strip?.kind, .working)
+        XCTAssertEqual(strip?.title, "Setting up the camera · step 1 of 4")
+        XCTAssertEqual(strip?.detail, "Nothing for you to do. You can keep working.")
+        XCTAssertNotNil(strip?.fraction)
+        f.obsHere = true; f.connected = true; f.obs = .running     // Sparehost's hands are inside
+        strip = CameraStrip.from(CameraView.from(f), machine: "vm1", justDone: false)
+        XCTAssertEqual(strip?.title, "Setting up the camera · step 3 of 4")
+        XCTAssertTrue(strip?.detail.contains("keep your hands off") == true)
+        XCTAssertTrue(CameraStrip.isSetup(CameraView.from(f)))
+        f.turn = .password
+        strip = CameraStrip.from(CameraView.from(f), machine: "vm1", justDone: false)
+        XCTAssertEqual(strip?.kind, .yourTurn)
+        XCTAssertEqual(strip?.title, "Your turn: type the password inside “vm1”")
+        f.turn = nil; f.problem = "The download didn't finish: this Mac is offline."
+        XCTAssertEqual(CameraStrip.from(CameraView.from(f), machine: "vm1", justDone: false)?.kind, .stopped)
+        f.problem = nil; f.finished = true; f.live = true
+        XCTAssertEqual(CameraView.from(f), .ready(running: true))
+        XCTAssertEqual(CameraStrip.from(CameraView.from(f), machine: "vm1", justDone: true)?.kind, .done)
+        // Set up before: an ordinary start says nothing, and neither does a camera that isn't being set up.
+        XCTAssertNil(CameraStrip.from(CameraView.from(f), machine: "vm1", justDone: false))
+        XCTAssertFalse(CameraStrip.isSetup(CameraView.from(f)))
+        XCTAssertNil(CameraStrip.from(.starting, machine: "vm1", justDone: false))
+        XCTAssertNil(CameraStrip.from(.notSetUp(start: false, downloads: true), machine: "vm1", justDone: false))
     }
 
     func testDownloadProblemsInPlainWords() {
