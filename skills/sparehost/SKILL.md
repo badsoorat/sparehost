@@ -1,22 +1,39 @@
 ---
 name: sparehost
-description: Operate a separate virtual Mac (macOS VM) with screenshots, clicks, typing and shortcuts, without touching the user's own desktop. Use when a task needs a real macOS GUI — testing a Mac app, using a website or desktop app, or any computer-use task the user wants sandboxed.
+description: Operate a separate virtual machine, macOS or Windows 11, with screenshots, clicks, typing and shortcuts, without touching the user's own desktop. Use when a task needs a real macOS or Windows GUI — testing an app, using a website or desktop app, or any computer-use task the user wants sandboxed.
 ---
 
 # Sparehost
 
-`sparehost` runs a real macOS guest on Apple silicon. Sparehost takes its screenshots and sends its clicks and keys itself (a helper inside the guest steps in when needed), so everything you do happens in the VM. It never controls the user's own desktop.
+`sparehost` runs real macOS and Windows 11 (Arm) guests on Apple silicon. Sparehost takes its screenshots and sends its clicks and keys itself (a helper inside the guest steps in when needed), so everything you do happens in the VM. It never controls the user's own desktop.
 
 ## Prefer the MCP tools
 
 If tools named `screenshot`, `click`, `type`, `key` and so on from the `sparehost` MCP server are available, use them:
 
-1. `status`: the VM is running and both guest permissions are `true`.
+1. `status`: the VM is running (and on macOS both guest permissions are `true`).
 2. `screenshot`: every x/y you pass to other tools is a pixel in this image (top-left origin).
 3. Act with `click` (`clicks: 2` double-clicks, `button: "right"`), `move`, `drag`, `scroll` (negative `dy` scrolls down), `type` (literal text) or `key` (`return`, `tab`, `escape`, `cmd+space`, `cmd+c`, `cmd+shift+4`…).
 4. Look again: pass `screenshot: true` to an action, or call `screenshot`, before deciding the next step.
 
 Opening an app: `key cmd+space`, `type "Safari"`, `key return`. Prefer keyboard shortcuts over hunting for small targets.
+
+## A Windows machine
+
+`sparehost ls` shows each machine's `os`. The same tools and commands work on `windows`; what differs:
+
+- Keys: `win`, `win+r`, `win+e`, `ctrl+c`, `alt+f4`, `ctrl+alt+delete`. Opening an app: `key win`, `type "Notepad"`, `key return`.
+- `type` takes what a US keyboard can type; anything else is refused before a key is pressed. After a long text, check it in a screenshot: with Windows at full load a letter can go missing. `scroll` is up and down only.
+- Its screen keeps one size (`sparehost ls`), and screenshots are in its pixels. There is no login screen unless the user sets a password.
+- Its only Sparehost setting is `sound`. `setup`, `view`, `display` and the clipboard, microphone and camera are for virtual Macs.
+- It doesn't count toward Apple's two running virtual Macs.
+
+```bash
+sparehost create NAME --windows --iso /path/Win11_Arm64.iso   # installs it with no window, then shuts it down
+sparehost start NAME                                          # then action NAME … as below
+```
+
+The disc is Microsoft's, for Arm64, from their Windows 11 Arm64 download page; the user needs their own licence. Ask before creating one: it takes about 32 GB and about half an hour after the download. With no disc at hand, ask the user to use New Virtual Machine in Sparehost, which opens Microsoft's page.
 
 ## Without MCP: the CLI
 
@@ -68,7 +85,7 @@ sparehost set ask-before-closing-tab on|off
 sparehost set check-updates on|off
 sparehost set install-updates on|off
 sparehost updates [--check]               # --check: Sparehost checks now, in its own window
-sparehost installers                      # kept macOS installers
+sparehost installers                      # kept installers
 sparehost installers delete BUILD --yes   # deletes one for good: ask the user first
 ```
 

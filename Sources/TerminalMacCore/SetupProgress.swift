@@ -24,7 +24,7 @@ public struct SetupProgress: Equatable {
         if line.hasPrefix("Checking Apple") { status = "Finding the macOS version Apple offers for this Mac…"; amount = nil }
         else if line.hasPrefix("Using the cached") { status = "Using \(macOS), already on this Mac…"; amount = nil }
         else if line.hasPrefix("Resuming") { status = "Step 1 of 2: downloading \(macOS)" }
-        else if line.hasPrefix("Waiting for the other") { status = "Waiting for the other virtual Mac's download of \(macOS)…"; percent = nil; amount = nil }
+        else if line.hasPrefix("Waiting for the other") { status = "Waiting for the other setup's download of \(macOS)…"; percent = nil; amount = nil }
         else if line.hasPrefix("Downloading macOS:"), let p = Self.percent(in: line) {
             percent = p
             status = "Step 1 of 2: downloading \(macOS)"
@@ -38,10 +38,21 @@ public struct SetupProgress: Equatable {
         else if line.hasPrefix("Installing macOS") || line.hasPrefix("Retrying the incomplete") {
             status = "Step 2 of 2: installing \(macOS)"; percent = 0; amount = nil
         }
+        else if line.hasPrefix("Downloading Windows:"), let p = Self.percent(in: line) {
+            percent = p
+            status = "Step 1 of 2: downloading \(macOS)"
+            if let (done, total) = Self.sizes(in: line) { amount = "\(done) GB of \(total) GB · \(Int(p))%" }
+            else { amount = "\(Int(p))%" }
+        }
+        else if line.hasPrefix("Checking the Windows disc") { status = "Checking the download…"; percent = nil; amount = nil }
+        else if line.hasPrefix("Installing Windows:"), let p = Self.percent(in: line) {
+            status = "Step 2 of 2: installing \(macOS)"; percent = p; amount = "\(Int(p))% installed"
+        }
+        else if line.hasPrefix("Windows is installed") { status = "\(macOS) is installed. Starting it…"; percent = 100; amount = nil }
         else if line.hasPrefix("Installation:"), let p = Self.percent(in: line) {
             status = "Step 2 of 2: installing \(macOS)"; percent = p; amount = "\(Int(p))% installed"
         }
-        else if line.hasPrefix("macOS is installed") { status = "\(macOS) is installed. Starting the virtual Mac…"; percent = 100; amount = nil }
+        else if line.hasPrefix("macOS is installed") { status = "\(macOS) is installed. Starting it…"; percent = 100; amount = nil }
         else if line.hasPrefix("sparehost: ") { lastError = String(line.dropFirst("sparehost: ".count)); return false }
         else { return false }
         return self != before

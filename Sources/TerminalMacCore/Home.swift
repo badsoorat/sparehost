@@ -3,7 +3,8 @@ import Foundation
 // The rules behind Sparehost's Home (update 3): keep any number of virtual Macs, limited only by disk space, and run
 // at most two macOS at once (Apple's limit). Pure logic, tested by scripts/test.sh; the app and the command line use it.
 
-/// Apple runs at most two macOS virtual Macs at once on a Mac. A virtual Mac being set up counts: installing runs it.
+/// Apple runs at most two macOS virtual machines at once on a Mac; one being set up counts, as installing runs it. Windows
+/// ones don't count (1.2.0): only this Mac's memory limits them.
 public enum RunLimit {
     public static let maxRunningMacOS = 2
 
@@ -44,12 +45,12 @@ public enum HomeOrder {
 
 /// Home's top line and each card's size.
 public enum HomeSummary {
-    /// "8 virtual Macs · 152 GB · 2 of 2 running · 149 GB free on this Mac" (the running part only while one runs or
+    /// "8 virtual machines · 152 GB · 2 running · 149 GB free on this Mac" (the running part only while one runs or
     /// is set up). Sizes in decimal GB, as Finder shows them.
     public static func line(count: Int, usedBytes: Int64, freeBytes: Int64, running: Int = 0) -> String {
-        let word = count == 1 ? "virtual Mac" : "virtual Macs"
+        let word = count == 1 ? "virtual machine" : "virtual machines"
         guard count > 0 else { return "\(gb(freeBytes)) free on this Mac" }
-        let runningPart = running > 0 ? " · \(running) of \(RunLimit.maxRunningMacOS) running" : ""
+        let runningPart = running > 0 ? " · \(running) running" : ""
         return "\(count) \(word) · \(gb(usedBytes))\(runningPart) · \(gb(freeBytes)) free on this Mac"
     }
 

@@ -98,7 +98,13 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         let home = homeWindow()
         home.showWindow(nil)
         library.restartOnLaunch = []
-        let again = restart.prefix(MachineLibrary.maxRunning).filter { library.state($0) == .stopped }
+        var places = MachineLibrary.maxRunning   // only macOS ones take one
+        let again = restart.filter { name in
+            guard library.state(name) == .stopped else { return false }
+            if library.isWindows(name) { return true }
+            places -= 1
+            return places >= 0
+        }
         for name in again { home.start(name) }
         if let first = again.first { home.select(first) }   // the one in use at Quit comes back in front
         NSApp.activate(ignoringOtherApps: true)
@@ -135,7 +141,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             guard let directory = try? library.store.directory(name) else { return }
             // agents see and use the virtual Mac through Sparehost itself (GuestDrive), so the helper's two
             // approvals inside it are only asked for when Apple's direct calls are missing on this Mac.
-            let direct = NoPortAPI.problems().isEmpty
+            let direct = library.isWindows(name) || NoPortAPI.problems().isEmpty
             if !direct, firstRun || !FileManager.default.fileExists(atPath: TerminalViewer.readyMarker(directory).path), steps[name] == nil {
                 steps[name] = GuestStepsPanel(directory: directory, title: library.title(name),
                                               near: MachineWindowController.containing(name)?.window) { [weak self] in self?.steps[name] = nil }
@@ -185,7 +191,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             NSApp.activate(ignoringOtherApps: true)
         }
         if start, state == .stopped {
-            guard library.canStartAnother else { askToFree(title: library.title(name), name: name, show: show); return }
+            guard library.hasPlace(for: name) else { askToFree(title: library.title(name), name: name, show: show); return }
             controller.start(name)
             if show { controller.select(name) }   // Start from Home (show false) stays on Home; its tab is added behind
         } else if state.isOn {
@@ -234,7 +240,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
             for job in jobs { job.cancel() }
         }
-        let on = library.runtimes.values.sorted { $0.name < $1.name }
+        let on = library.runningMachines
         guard !on.isEmpty else {
             // Keep the tabs for next time: closing windows while the app ends must not save an empty layout.
             // When this is Quit's second time round (the last virtual Mac has just stopped), keep the restart list.
@@ -259,7 +265,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         }
         if library.isApp { library.restartOnLaunch = RestartOnLaunch.afterQuit(saved: library.restartOnLaunch, running: on.map(\.name), quitting: false) }
         library.quitting = true
-        var cannot: [MachineRuntime] = []
+        var cannot: [RunningMachine] = []
         for runtime in on {
             do {
                 library.captureThumbnail(runtime.name)   // its card shows the screen as it was at Quit
@@ -270,7 +276,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
                 }
             } catch { cannot.append(runtime) }
         }
-        stderr("Quit: asked \(on.count - cannot.count) virtual Mac(s) to shut down.")
+        stderr("Quit: asked \(on.count - cannot.count) machine(s) to shut down.")
         if !cannot.isEmpty {
             let alert = NSAlert()
             let list = Self.list(cannot.map { library.title($0.name) })
@@ -324,7 +330,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         app.addItem(NSMenuItem(title: "Quit Sparehost", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
 
         let file = NSMenu(title: "File")
-        file.addItem(item("New Virtual Mac…", #selector(newVirtualMachine(_:)), key: "n", symbol: "plus"))
+        file.addItem(item("New Virtual Machine…", #selector(newVirtualMachine(_:)), key: "n", symbol: "plus"))
         file.addItem(.separator())
         file.addItem(item("Close Tab", #selector(closeTab(_:)), key: "w", symbol: "xmark"))
 
@@ -358,7 +364,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         full.keyEquivalentModifierMask = [.control, .command]
         view.addItem(full)
 
-        let machine = NSMenu(title: "Virtual Mac")
+        let machine = NSMenu(title: "Virtual Machine")
         let openItem = item("Open", #selector(openMachine(_:)), key: "o", symbol: "macwindow")
         machine.addItem(openItem)
         machine.addItem(.separator())
@@ -374,7 +380,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         machine.addItem(item("Shut Down…", #selector(shutDownMachine(_:)), symbol: "power"))
         machine.addItem(item("Turn Off…", #selector(turnOffMachine(_:)), symbol: "bolt.slash"))
         machine.addItem(.separator())
-        machine.addItem(item("Settings for This Virtual Mac…", #selector(showMachineSettings(_:)), symbol: "gearshape"))
+        machine.addItem(item("Settings for This Virtual Machine…", #selector(showMachineSettings(_:)), symbol: "gearshape"))
         machine.addItem(item("Rename…", #selector(renameMachine(_:)), symbol: "pencil"))
         machine.addItem(item("Show in Finder", #selector(showMachineInFinder(_:)), symbol: "folder"))
         machine.addItem(.separator())
@@ -449,8 +455,8 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let name = targetName
         let state = name.map { library.state($0) }
-        let runtime = name.flatMap { library.runtimes[$0] }
-        let title = name.map { library.title($0) } ?? "This Virtual Mac"
+        let runtime = name.flatMap { library.running($0) }
+        let title = name.map { library.title($0) } ?? "This Virtual Machine"
         let isMachine = name != nil
         switch item.action {
         case #selector(newVirtualMachine(_:)), #selector(showHome(_:)):
@@ -500,7 +506,14 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         home.showWindow(nil)
         home.showHome()
         NSApp.activate(ignoringOtherApps: true)
-        home.homeModel.newVirtualMac()
+        home.homeModel.newVirtualMachine()
+    }
+    /// A download whose Microsoft link ran out: Microsoft's page again, for a new one.
+    func newWindowsLink(for title: String, then use: @escaping (WindowsLink) -> Void) {
+        let home = homeWindow()
+        home.showWindow(nil)
+        home.showHome()
+        home.homeModel.getWindows(use)
     }
     @objc func showHome(_ sender: Any?) {
         let home = homeWindow()
@@ -535,7 +548,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Turn off “\(library.title(name))”?"
-        alert.informativeText = "Like holding a Mac's power button: anything unsaved inside it is lost."
+        alert.informativeText = "Like holding the power button: anything unsaved inside it is lost."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Turn Off")
         alert.beginSheetModal(for: window) { response in
@@ -571,7 +584,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     }
 
     @objc func showAbout(_ sender: Any?) {
-        let credits = NSAttributedString(string: "Virtual Macs in tabs, with ‹ › ▦ in the toolbar.\nMade from terminal-mac \(appVersion) by Govijr (MIT licence). Updates by Sparkle.\ngithub.com/badsoorat/sparehost",
+        let credits = NSAttributedString(string: "Virtual machines in tabs, for you and for AI agents.\nMade from terminal-mac \(appVersion) by Govijr (MIT licence). Updates by Sparkle, Windows by QEMU (GPL 2).\ngithub.com/badsoorat/sparehost",
                                          attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
         NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "Sparehost", .applicationVersion: sparehostVersion,
                                                      .version: "", .credits: credits])
@@ -624,7 +637,7 @@ var sparehostVersion: String { appBundle.object(forInfoDictionaryKey: "Sparehost
         stderr("command: \(result) (\(tool.display(tool.sparehost)))")
         guard result == .installed, !SparehostPrefs.defaults.bool(forKey: "toldAboutCommand") else { return nil }
         SparehostPrefs.defaults.set(true, forKey: "toldAboutCommand")
-        return "Terminal, scripts and AI agents can now use the sparehost command to start and drive your virtual Macs. You can remove it in Settings ▸ General."
+        return "Terminal, scripts and AI agents can now use the sparehost command to start and drive your virtual machines. You can remove it in Settings ▸ General."
     }
 
     static var status: Status? {

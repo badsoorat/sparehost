@@ -11,7 +11,7 @@ enum MachineEditing {
         guard let machine = library.machine(name) else { return }
         let alert = NSAlert()
         alert.messageText = "Rename “\(machine.title)”"
-        alert.informativeText = "The name its tab shows. Leave it empty to show its macOS (“\(Machine(name: name, cpu: 1, memoryGiB: 1, diskGiB: 1, osVersion: machine.osVersion).title)”)."
+        alert.informativeText = "The name its tab shows. Leave it empty to show its system (“\(Machine(name: name, cpu: 1, memoryGiB: 1, diskGiB: 1, osVersion: machine.osVersion, os: machine.os).title)”)."
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 22))
         field.stringValue = machine.displayName ?? ""
         field.placeholderString = machine.title
@@ -43,6 +43,8 @@ enum MachineEditing {
             guard response == .alertFirstButtonReturn, let directory = try? library.store.directory(name) else { return }
             guard !library.state(name).isOn else { return }
             do {
+                // `sparehost create` in Terminal may be installing it now; its disk must not go from under it.
+                if CLI.isRunning(directory) { throw Failure("It is still being set up. Stop that first.") }
                 try FileManager.default.trashItem(at: directory, resultingItemURL: nil)
                 stderr("delete: moved \(directory.path) to the Trash")
                 for key in SparehostPrefs.defaults.dictionaryRepresentation().keys where key.hasPrefix("vm.\(name).") {

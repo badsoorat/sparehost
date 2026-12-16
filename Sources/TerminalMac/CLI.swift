@@ -44,6 +44,7 @@ final class CLI {
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure("Apple restore-image download failed") }
             try FileManager.default.moveItem(at: temporary, to: destination)
             print(destination.path)
+        case "create" where tail.contains("--windows"): try await createWindows(tail)
         case "create":
             let args = try Arguments(tail, flags: ["offline", "standard", "fit"], options: ["ipsw", "cpus", "memory", "disk", "width", "height", "display-name"])
             try await VirtualMachines.create(args, store: store)
@@ -56,6 +57,7 @@ final class CLI {
             var list: [Any] = []
             for machine in machines {
                 guard var entry = try JSONSerialization.jsonObject(with: JSONEncoder().encode(machine)) as? [String: Any] else { continue }
+                entry["os"] = machine.guest.rawValue
                 if let folder = try? store.directory(machine.name) { entry["spaceUsedBytes"] = DiskSpace.used(folder: folder) }
                 list.append(entry)
             }
@@ -64,6 +66,7 @@ final class CLI {
             let args = try Arguments(tail, flags: ["window"])
             let name = try args.machineName(default: store.defaultName)
             let machine = try store.load(name)
+            if !machine.installed, runtimeIsLocked(try store.directory(machine.name)) { throw Self.settingUp(machine.name) }
             guard machine.installed else { throw Failure("Installation did not complete. See the VM directory and README recovery instructions.") }
             let directory = try store.directory(name)
             let show = args.flags.contains("window")
@@ -78,7 +81,7 @@ final class CLI {
                 if args.flags.contains("window") { _ = try await host(name, action: "show") }
                 if !quietStartup { try printJSON(["name": name, "state": "already-running"]) }; return
             }
-            guard FileManager.default.fileExists(atPath: toolsURL.appendingPathComponent("TerminalMacGuest.app").path) else { throw Failure("Guest tools are missing. Build Sparehost with ./build.sh and open dist.noindex/Sparehost.app.") }
+            guard machine.isWindows || FileManager.default.fileExists(atPath: toolsURL.appendingPathComponent("TerminalMacGuest.app").path) else { throw Failure("Guest tools are missing. Build Sparehost with ./build.sh and open dist.noindex/Sparehost.app.") }
             let log = directory.appendingPathComponent("runtime.log")
             if !FileManager.default.fileExists(atPath: log.path) { FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
             let logHandle = try FileHandle(forWritingTo: log)
@@ -125,6 +128,7 @@ final class CLI {
             let args = try Arguments(tail, flags: ["hidpi", "standard"])
             let name = try args.machineName(default: store.defaultName)
             var machine = try store.load(name)
+            guard !machine.isWindows else { throw Failure("display is only for a virtual Mac; a Windows machine's screen is \(machine.width)×\(machine.height).") }
             guard args.flags.count == 1 else { throw Failure("Usage: sparehost display [NAME] --hidpi|--standard") }
             guard !runtimeIsLocked(try store.directory(name)) else { throw Failure("Stop the VM first: sparehost stop \(name). The display mode applies at the next boot.") }
             machine.scale = args.flags.contains("hidpi") ? 2 : 1
@@ -167,6 +171,7 @@ final class CLI {
             let args = try Arguments(tail, flags: ["read-only"], options: ["protocol"])
             let name = try args.machineName(default: store.defaultName)
             let machine = try store.load(name)
+            guard !machine.isWindows else { throw Failure("The terminal view is only for a virtual Mac. sparehost show \(name) opens its window; sparehost action \(name) screenshot takes a picture.") }
             guard runtimeIsLocked(try store.directory(name)) else { throw Failure("VM '\(name)' is stopped. Start it with: sparehost start \(name)") }
             let viewer = try TerminalViewer(directory: store.directory(name), machine: machine, graphics: args.options["protocol"], readOnly: args.flags.contains("read-only"))
             try await viewer.run()
@@ -184,8 +189,11 @@ final class CLI {
         }
     }
     func host(_ name: String, action: String, arguments: [String: String] = [:], timeout: Double = 5) async throws -> Reply {
-        try await Mailbox(store.directory(name).appendingPathComponent("host-control")).call(Request(action: action, arguments: arguments, timeout: timeout))
+        let line = try store.directory(name).appendingPathComponent("host-control")
+        guard FileManager.default.fileExists(atPath: line.path) else { throw Self.settingUp(name) }
+        return try await Mailbox(line).call(Request(action: action, arguments: arguments, timeout: timeout))
     }
+    static func settingUp(_ name: String) -> Failure { Failure("“\(name)” is still being set up. Try again once it has started for the first time.") }
     func action(_ input: [String]) async throws {
         let args = try Arguments(input, flags: ["double"], options: ["x", "y", "x2", "y2", "dx", "dy", "text", "key", "button", "count", "output", "timeout"])
         let actions: Set<String> = ["status", "screenshot", "snapshot", "click", "move", "drag", "scroll", "type", "key"]
@@ -208,8 +216,11 @@ final class CLI {
         guard positions.isEmpty else { throw Failure("Unexpected action arguments") }
         if args.flags.contains("double") { parameters["double"] = "true" }
         let timeout = try args.integer("timeout", default: 15, range: 1...120)
-        let mailbox = try Mailbox(store.directory(name).appendingPathComponent("exchange"))
-        let request = Request(action: verb, arguments: parameters, timeout: Double(timeout))
+        let exchange = try store.directory(name).appendingPathComponent("exchange")
+        guard FileManager.default.fileExists(atPath: exchange.path) else { throw Self.settingUp(name) }
+        let mailbox = try Mailbox(exchange)
+        let wait = args.options["timeout"] == nil && verb == "type" ? GuestActions.typingTime(parameters["text"] ?? "") : Double(timeout)
+        let request = Request(action: verb, arguments: parameters, timeout: wait)
         let imageName = "image-\(request.id.uuidString).png"
         defer { mailbox.remove(imageName) }
         let reply = try await GuestActions.call(request, store: store, name: name)   // 2.0: Sparehost drives it directly
@@ -254,7 +265,7 @@ final class CLI {
         return true
     }
     static let help = """
-    sparehost (Sparehost) — a separate macOS desktop for computer-use agents
+    sparehost (Sparehost) — separate macOS and Windows desktops for computer-use agents
     Based on terminal-mac 0.2.0 by Govijr (MIT licence)
 
     up [NAME]                   Download, install, boot and open your virtual Mac
@@ -269,6 +280,12 @@ final class CLI {
     create [NAME] --ipsw PATH     Install a new virtual Mac (default name: default)
       [--cpus 4 --memory 4 --disk 64 --width 1280 --height 800 --offline]
       [--standard]                1x display; new VMs default to sharp 2x HiDPI
+    create NAME --windows --iso PATH | --iso-url URL
+                                Install Windows 11 for Arm64 with no window (your own licence);
+      [--sha256 HASH]           the disc is Microsoft's, from their Windows 11 Arm64 download page
+      [--display-name NAME --cpus 4 --memory 8 --disk 64 --width 1440 --height 900 --offline]
+      [--manual]                Leave Windows' first questions to you
+      [--keep-installer]        Keep the downloaded disc for the next one
     display [NAME] --hidpi|--standard  Switch a stopped VM between 2x and 1x
     start [NAME] [--window]       Boot in the background; show setup window if requested
     view [NAME] [--read-only]     Live terminal desktop (Ghostty, Kitty, iTerm2)
@@ -276,7 +293,7 @@ final class CLI {
     show|hide [NAME]             Show or hide the native VM window
     status|pause|resume [NAME]   Manage the VM
     stop [NAME] [--force]        Request guest shutdown (or immediately power off)
-    ls                          List installed VMs as JSON
+    ls                          List VMs as JSON, each with its os (macos or windows)
     doctor                      Check host support and bundled guest tools
 
     action [NAME] status
@@ -285,17 +302,18 @@ final class CLI {
     action [NAME] move X Y
     action [NAME] drag X Y X2 Y2
     action [NAME] type 'text'
-    action [NAME] key cmd+space
+    action [NAME] key cmd+space    (Windows: win, win+r, ctrl+alt+delete)
     action [NAME] scroll --dy -300 [--dx 0 --x 640 --y 400]
 
-    settings [NAME]             Sparehost's settings, or a virtual Mac's, as JSON
+    settings [NAME]             Sparehost's settings, or one virtual machine's, as JSON
     set NAME SETTING on|off     A virtual Mac's: clipboard, sound, microphone, camera, passwordless, unlocked, awake;
                                 screen sharp|standard (while it's off); while it runs: mute (its microphone, live)
-                                and share-camera (this Mac's camera, live)
+                                and share-camera (this Mac's camera, live).
+                                A Windows machine has sound only
     set SETTING on|off          Sparehost's: toolbar-in-full-screen, ask-before-closing-tab,
                                 check-updates, install-updates
     updates [--check]           Version and update settings; --check checks now (app open)
-    installers [delete BUILD --yes]  Kept macOS installers; delete frees the space for good
+    installers [delete BUILD --yes]  Kept installers; delete frees the space for good
 
     mcp [NAME]                  MCP server (stdio) with computer-use tools for agents:
                                 claude mcp add terminal-mac -- terminal-mac mcp
@@ -303,8 +321,7 @@ final class CLI {
     skills get|path|install     The agent skill for this version; install copies it
       [--dir ~/.claude/skills]  into an agent's skills folder
 
-    Actions require TerminalMacGuest.app running inside the logged-in guest.
-    Screen Recording and Accessibility are granted inside the guest only.
+    Actions go straight to the virtual machine; nothing needs to be installed inside it.
     SPAREHOST_HOME overrides the host data directory.
     """
 }

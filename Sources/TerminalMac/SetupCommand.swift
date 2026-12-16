@@ -14,6 +14,9 @@ extension CLI {
         let args = try Arguments(input, flags: ["offline", "fit", "keep-installer"], options: creation.union(["account"]))
         let name = try args.machineName(default: store.defaultName)
         try validateName(name)
+        if let machine = try? store.load(name), machine.isWindows {
+            throw Failure(machine.installed ? "“\(name)” is a Windows machine and already set up: sparehost start \(name)" : "“\(name)” is an unfinished Windows machine: sparehost create \(name) --windows --iso PATH installs it again.")
+        }
         let directory = try store.directory(name)
         let lock = try FileLock(store.root.appendingPathComponent("firstsetup-\(name).lock"))
         defer { withExtendedLifetime(lock) {} }

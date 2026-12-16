@@ -33,20 +33,30 @@ final class RestoreDownload: NSObject, URLSessionDataDelegate, @unchecked Sendab
     /// Bytes so far and in all, several times a second, on the download's own queue.
     private let onProgress: ((Int64, Int64) -> Void)?
     private var lastProgress = Date.distantPast
+    /// Where a server may send the download on to; nil: anywhere secure, as macOS allows.
+    private let allows: ((URL) -> Bool)?
+    /// Checks the whole file before it gets its final name, so a file with that name has always been checked. It throws
+    /// when the file is wrong, which is then deleted.
+    private let check: ((URL) throws -> Void)?
     /// The network's own reason, when that is why it stopped.
     private(set) var networkError: URLError?
+    /// What the server answered, when it wasn't the file (403: Microsoft's link has run out).
+    private(set) var refusal: Int?
     private var task: URLSessionDataTask?
     private var stopped = false
     private let gate = NSLock()
 
     init(destination: URL, label: String = "macOS", item: String = "macOS installer", endsWithProcess: Bool = true,
-         quietLimit: TimeInterval = 120, onProgress: ((Int64, Int64) -> Void)? = nil) {
+         quietLimit: TimeInterval = 120, allows: ((URL) -> Bool)? = nil, check: ((URL) throws -> Void)? = nil,
+         onProgress: ((Int64, Int64) -> Void)? = nil) {
         self.destination = destination
         self.label = label
         self.item = item
         self.endsWithProcess = endsWithProcess
         self.quietLimit = quietLimit
         self.onProgress = onProgress
+        self.allows = allows
+        self.check = check
         partial = destination.appendingPathExtension("part")
     }
 
@@ -110,8 +120,17 @@ final class RestoreDownload: NSObject, URLSessionDataDelegate, @unchecked Sendab
 
     // MARK: URLSession
 
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        if let allows, !(request.url.map(allows) ?? false) {
+            failure = Failure("\(server) server sent the download to another site, so Sparehost stopped it.")
+            completionHandler(nil)
+        } else { completionHandler(request) }
+    }
+
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard failure == nil else { completionHandler(.cancel); return }
         do {
             guard let http = response as? HTTPURLResponse else { throw Failure("The \(label) download failed: no answer from its server.") }
             switch http.statusCode {
@@ -135,6 +154,7 @@ final class RestoreDownload: NSObject, URLSessionDataDelegate, @unchecked Sendab
                 try? FileManager.default.removeItem(at: partial)
                 throw Failure("The partly downloaded \(item) didn't match its server's file, so it was deleted. Try again.")
             default:
+                refusal = http.statusCode
                 throw Failure("\(server) server answered \(http.statusCode). Try again later.")
             }
             completionHandler(.allow)
@@ -171,6 +191,7 @@ final class RestoreDownload: NSObject, URLSessionDataDelegate, @unchecked Sendab
         else if total > 0, written != total { result = .failure(Failure("The \(label) download ended early. Try again to continue it.")) }
         else {
             do {
+                do { try check?(partial) } catch { try? FileManager.default.removeItem(at: partial); throw error }
                 try? FileManager.default.removeItem(at: destination)
                 try FileManager.default.moveItem(at: partial, to: destination)
                 result = .success(destination)

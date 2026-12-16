@@ -20,8 +20,9 @@ import TerminalMacCore
 final class InstallJob {
     let name: String
     let title: String
-    let arguments: [String]
+    private(set) var arguments: [String]
     let placeholder: Machine
+    var isWindows: Bool { placeholder.isWindows }
     private(set) var progress: SetupProgress
     private(set) var failed: String?
     private var process: Process?
@@ -36,12 +37,22 @@ final class InstallJob {
         progress = SetupProgress(macOS: placeholder.versionTitle ?? "macOS")
     }
 
+    /// A new link from Microsoft's page instead of one that ran out; the partly downloaded file goes on from there.
+    func use(_ link: WindowsLink) {
+        var kept: [String] = [], skip = false
+        for item in arguments {
+            if skip { skip = false } else if item == "--iso-url" || item == "--sha256" { skip = true } else { kept.append(item) }
+        }
+        arguments = kept + link.arguments
+        failed = nil
+    }
+
     func run(executable: URL, root: URL) {
         failed = nil; stopped = false
         progress = SetupProgress(macOS: placeholder.versionTitle ?? "macOS")
         let process = Process()
         process.executableURL = executable
-        process.arguments = ["up", name, "--install-only"] + arguments
+        process.arguments = (isWindows ? ["create", name, "--windows"] : ["up", name, "--install-only"]) + arguments
         var environment = ProcessInfo.processInfo.environment
         environment["SPAREHOST_HOME"] = root.path
         process.environment = environment
@@ -60,7 +71,7 @@ final class InstallJob {
                 self?.finished(code)
             }
         }
-        do { try process.run(); self.process = process; stderr("new: setting up '\(name)' (\(arguments.joined(separator: " ")))") }
+        do { try process.run(); self.process = process; stderr("new: setting up '\(name)'") }
         catch { failed = "Sparehost couldn't start the setup: \(error.localizedDescription)"; onChange() }
         onChange()
     }
@@ -113,6 +124,9 @@ final class NewMachineModel: ObservableObject {
         let minimumCores: Int
     }
 
+    /// The tile picked on top.
+    @Published var system: GuestOS = .macOS { didSet { if system != oldValue { followName(); keepInstaller = installerIsKept } } }
+    @Published var windowsSource = WindowsSource.microsoft
     @Published var loading = true
     @Published var choices: [Choice] = []
     @Published var all: [Choice] = []
@@ -120,7 +134,7 @@ final class NewMachineModel: ObservableObject {
     /// The name follows the picked version until the user types their own (an empty field follows again).
     @Published var pick: String? {
         didSet {
-            if !nameEdited || name.trimmingCharacters(in: .whitespaces).isEmpty { name = defaultName; nameEdited = false }
+            followName()
             keepInstaller = installerIsKept   // an installer kept earlier stays kept unless the user turns this off
         }
     }
@@ -132,10 +146,15 @@ final class NewMachineModel: ObservableObject {
     }
     @Published var name = ""
     @Published var listNote: String?
-    @Published var heading = "New Virtual Mac"
+    @Published var heading = "New Virtual Machine"
     var nameEdited = false
+    private func followName() {
+        if !nameEdited || name.trimmingCharacters(in: .whitespaces).isEmpty { name = defaultName; nameEdited = false }
+    }
     /// Home makes it (MachineLibrary.install), or waits for a free place first.
     var onCreate: (InstallJob) -> Void = { MachineLibrary.shared.install($0) }
+    /// Opens Microsoft's page and calls back with the link made there.
+    var onWindowsPage: (@escaping (WindowsLink) -> Void) -> Void = { _ in }
     /// The sheet's Cancel; no Cancel button without it.
     var onCancel: (() -> Void)?
     weak var window: NSWindow?
@@ -147,17 +166,19 @@ final class NewMachineModel: ObservableObject {
         watching = NotificationCenter.default.publisher(for: MachineLibrary.changed)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.objectWillChange.send() }
+        if let disc = keptDisc { windowsSource = .kept(disc) }
     }
 
     var selected: Choice? { (choices + all).first { $0.id == pick } }
 
     /// The picked macOS's installer is already on this Mac, kept from an earlier setup.
     var installerIsKept: Bool {
-        guard let selected, selected.file == nil else { return false }
+        guard system == .macOS, let selected, selected.file == nil else { return false }
         return InstallerCache(root: library.store.root).items().contains { $0.build == selected.build && $0.complete }
     }
 
     var keepNote: String {
+        if system == .windows { return "8.5 GB. Skips the download next time." }
         guard let selected else { return "" }
         if installerIsKept { return "Already on this Mac: nothing downloads." }
         let size = Self.gb(selected.sizeBytes)
@@ -166,6 +187,7 @@ final class NewMachineModel: ObservableObject {
 
     /// "macOS Tahoe", then "macOS Tahoe 2", "macOS Tahoe 3"…
     var defaultName: String {
+        if system == .windows { return NameMaker.unique(WindowsName.title, taken: Set(library.machines.map(\.title))) }
         guard let selected else { return "" }
         return NameMaker.unique(selected.short, taken: Set(library.machines.map(\.title)))
     }
@@ -253,6 +275,11 @@ final class NewMachineModel: ObservableObject {
     }
 
     var plan: ResourcePlan? {
+        if system == .windows {
+            return .windows(hostMemoryBytes: ProcessInfo.processInfo.physicalMemory, hostCores: ProcessInfo.processInfo.activeProcessorCount,
+                            otherVMsMemoryGiB: library.machines.map(\.memoryGiB).max() ?? 0, freeDiskBytes: library.freeSpace,
+                            downloadBytes: windowsSource == .microsoft ? WindowsDownload.typicalBytes : 0)
+        }
         guard let selected else { return nil }
         let root = library.store.root
         var probe = root
@@ -275,16 +302,18 @@ final class NewMachineModel: ObservableObject {
     var bothRunning: Bool { !library.canStartAnother }
 
     var canCreate: Bool {
-        guard !loading, let plan, selected != nil, !name.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        guard let plan, system == .windows || (!loading && selected != nil), !name.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         if case .notEnoughDisk = plan.disk { return false }
         if case .notEnoughMemory = plan.memory { return false }
         return true   // no count limit: only disk space and memory decide
     }
 
     func create() {
-        guard canCreate, let selected, let plan else { return }
+        guard canCreate, let plan else { return }
         let title = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
         let id = Self.folderName(for: title, taken: Set(library.machines.map(\.name)))
+        if system == .windows { createWindows(title: title, name: id, plan: plan); return }
+        guard let selected else { return }
         var arguments = ["--display-name", title, "--memory", String(plan.memoryGiB), "--cpus", String(plan.cores), "--fit"]
         if let file = selected.file { arguments += ["--ipsw", file.path] }
         else {
@@ -317,10 +346,12 @@ final class NewMachineModel: ObservableObject {
 struct NewMachineView: View {
     @ObservedObject var model: NewMachineModel
     @State private var options = false
+    private var windows: Bool { model.system == .windows }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(model.heading).font(.headline).padding(.horizontal, 20).padding(.top, 18)
+            SystemTiles(model: model).padding(.horizontal, 20).padding(.top, 14)
             Form {
                 Section {
                     TextField("Name", text: Binding(get: { model.name }, set: { value in
@@ -329,17 +360,18 @@ struct NewMachineView: View {
                         model.name = value
                         model.nameEdited = !value.isEmpty
                     }))
-                    LabeledContent("macOS") { VersionPopUp(model: model).frame(maxWidth: 300) }
-                    if let note = model.listNote { Text(note).font(.callout).foregroundStyle(.secondary) }
+                    if windows { WindowsSourceMenu(model: model) } else { LabeledContent("macOS") { VersionPopUp(model: model).frame(maxWidth: 300) } }
+                    if !windows, let note = model.listNote { Text(note).font(.callout).foregroundStyle(.secondary) }
                 }
                 Section {
                     Toggle(isOn: $model.setUpForMe) {
                         Text("Set it up for me")
-                        Text("Answers Apple's setup screens. No password, no Apple Account.")
+                        Text(!windows ? "Answers Apple's setup screens. No password, no Apple Account."
+                             : model.setUpForMe ? "Installs with no window. Local account, no password." : "Installs with no window, then you answer Windows' questions in its tab.")
                     }
                     .toggleStyle(.switch)
                 }
-                if !model.loading, let plan = model.plan {
+                if windows || !model.loading, let plan = model.plan {
                     Section {
                         LabeledContent("Disk space") {
                             Text(plan.needLine).monospacedDigit().foregroundStyle(.secondary)
@@ -357,7 +389,7 @@ struct NewMachineView: View {
                             LabeledContent("Cores", value: "\(plan.cores)")
                             LabeledContent("Disk", value: "Up to \(plan.diskGiB) GB")
                             // A file picked with "Choose Restore File…" is the user's own and is never deleted.
-                            if let selected = model.selected, selected.file == nil {
+                            if windows ? model.windowsSource == .microsoft : model.selected.map({ $0.file == nil }) == true {
                                 Toggle(isOn: $model.keepInstaller) {
                                     Text("Keep the installer")
                                     Text(model.keepNote)
@@ -374,7 +406,7 @@ struct NewMachineView: View {
                 HelpLink { SparehostApp.shared.showHelp(nil) }
                 Spacer()
                 if let cancel = model.onCancel { Button("Cancel", action: cancel).keyboardShortcut(.cancelAction) }
-                Button("Create") { model.create() }.keyboardShortcut(.defaultAction).disabled(!model.canCreate)
+                Button(windows && model.windowsSource == .microsoft ? "Continue" : "Create") { model.create() }.keyboardShortcut(.defaultAction).disabled(!model.canCreate)
             }
             .controlSize(.large)
             .padding(.horizontal, 20).padding(.bottom, 20)
@@ -555,6 +587,13 @@ enum NewMachineFlow {
         let library = MachineLibrary.shared
         guard let machine = library.machine(name) else { return }
         let saved = SparehostPrefs.defaults.stringArray(forKey: SparehostPrefs.key(name, "install")) ?? []
+        if machine.isWindows, !saved.contains("--iso"), !saved.contains("--iso-url") {
+            // Begun some other way (the command line): its disc isn't known, so Microsoft's page comes first.
+            SparehostApp.shared.newWindowsLink(for: machine.title) { link in
+                library.install(InstallJob(name: name, title: machine.title, arguments: ["--display-name", machine.title] + link.arguments, placeholder: machine))
+            }
+            return
+        }
         library.install(InstallJob(name: name, title: machine.title, arguments: saved, placeholder: machine))
     }
 }

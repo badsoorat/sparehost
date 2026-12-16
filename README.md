@@ -1,27 +1,33 @@
 # Sparehost
 
-Virtual Macs on an Apple silicon Mac: Home shows every one, and each one running has its own tab.
+Virtual machines with macOS or Windows 11 on an Apple silicon Mac: Home shows every one, and each one running has its
+own tab.
 
-Sparehost runs real macOS virtual machines with Apple's own Virtualization framework. Each virtual Mac is a separate
-Mac, with its own apps, files and accounts, so you (or an AI agent) can test, browse and click around without
+Sparehost runs real macOS virtual machines with Apple's own Virtualization framework, and Windows 11 for Arm with
+[QEMU](https://www.qemu.org). Each one is a separate computer, with its own apps, files and accounts, so you (or an AI agent) can test, browse and click around without
 touching your own desktop.
 
 ## What it does
 
-- **As many virtual Macs as your disk holds.** Home shows each one as a card with its last screen, its size and
+- **As many virtual machines as your disk holds.** Home shows each one as a card with its last screen, its size and
   whether it runs; open one and it runs in a tab. Pick any macOS from 12 Monterey to the newest your Mac runs;
   Sparehost downloads it from Apple and sizes memory, cores and disk for it. Apple lets a Mac run two macOS virtual
   machines at once: start a third and Sparehost asks which one to shut down, then starts it.
+- **Windows 11, too.** Choose Windows 11 in New Virtual Machine, pick your language on Microsoft's own download page (it
+  opens inside Sparehost) and click their Download button. Sparehost downloads it, checks it against Microsoft's
+  checksum and installs it with no window, about half an hour after the download. Windows needs your own licence. Windows
+  machines don't count toward Apple's two. Not there yet: the shared clipboard, the microphone and camera, shared
+  folders, and a screen that follows the window's size.
 - **Set it up for me:** a new virtual Mac can be ready with nobody at it. Sparehost answers macOS's setup screens
   itself, with no window (English, your Mac's region, no Apple Account), then makes it passwordless and keeps it
-  awake. A switch in New Virtual Mac, or `sparehost setup NAME`.
+  awake. A switch in New Virtual Machine, or `sparehost setup NAME`.
 - **A toolbar outside the virtual Mac:** move between its desktops, open Mission Control, sync the clipboard.
 - **Tabs that behave like tabs:** drag one out to see both side by side, merge them back, close one to shut it down.
 - **Sync clipboard** between your Mac and a virtual Mac, both ways: everything on the clipboard, text, links, formatted text, images, and copied files and folders. Copies go over a direct line that joins Sparehost and that one virtual Mac only: no network, no shared files.
 - **Switches that change the virtual Mac's own settings:** make it passwordless (no macOS password, logs in by
   itself), keep it unlocked (no password after sleep), keep it awake (no sleep, no screen saver).
 - **For AI agents:** the `sparehost` command and an MCP server take screenshots, click, type and press keys inside
-  the virtual Mac, never on your own desktop, even while its window is off screen or its tab is hidden. Every
+  the virtual machine, macOS or Windows, never on your own desktop, even while its window is off screen or its tab is hidden. Every
   switch in Settings has a command too (`sparehost settings`, `sparehost set`), so an agent can change them for you
   (`skills/sparehost/SKILL.md`).
 - **Updates itself:** it checks once a day, downloads quietly and installs when you quit. Settings ▸ General ▸
@@ -30,7 +36,7 @@ touching your own desktop.
 ## Install
 
 Needs a Mac with Apple silicon (M1 or later), macOS 14 or later, and room for a macOS download (several GB) and a
-virtual disk that can grow to 64 GB.
+virtual disk that can grow to 64 GB. Windows 11 needs about 32 GB free to set up.
 
 1. Download `Sparehost-VERSION.dmg` from [Releases](https://github.com/badsoorat/sparehost/releases/latest).
 2. Drag Sparehost onto Applications and open it.
@@ -50,16 +56,20 @@ bash scripts/test.sh        # the core tests, without Xcode
 ```
 
 Without the "Sparehost Code Signing" certificate the app is signed ad hoc: it runs, but official updates won't
-install over it. `release.sh` is how the maintainer makes a release (it stops before publishing anything).
+install over it. `qemu/build-qemu.sh` builds QEMU from its own source the first time (about 5 minutes; it fetches what it
+needs and checks each checksum). `release.sh` is how the maintainer makes a release (it stops before publishing anything).
 
 ## Credits
 
 Sparehost is made from [terminal-mac](https://github.com/govijr/terminal-mac) 0.2.0 by Govijr (MIT), and still
-ships terminal-mac's guest helper unchanged. Updates use [Sparkle](https://sparkle-project.org) (MIT). Details in
+ships terminal-mac's guest helper unchanged. Updates use [Sparkle](https://sparkle-project.org) (MIT). Windows
+machines run on [QEMU](https://www.qemu.org) (GPL 2), a separate program inside the app; each release carries its exact
+source. Details in
 [NOTICE.md](NOTICE.md).
 
-Mac and macOS are trademarks of Apple Inc. Sparehost is not made by, or affiliated with, Apple.
+Mac and macOS are trademarks of Apple Inc.; Windows is a trademark of Microsoft. Sparehost is not made by, or affiliated
+with, Apple or Microsoft.
 
 ## Licence
 
-MIT: see [LICENSE](LICENSE).
+MIT: see [LICENSE](LICENSE). QEMU, inside the app, keeps its own licence.

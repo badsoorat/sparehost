@@ -1,0 +1,321 @@
+import AppKit
+import TerminalMacCore
+import Darwin
+
+/// What the windows, Home, the menus and Quit need from a machine running in this process, macOS or Windows.
+@MainActor
+protocol RunningMachine: AnyObject {
+    var name: String { get }
+    var machine: Machine { get }
+    var directory: URL { get }
+    var log: (String) -> Void { get }
+    var stopping: Bool { get }
+    var stopDeadline: Date? { get set }
+    var stateName: String { get }
+    var libraryState: MachineLibrary.State { get }
+    /// Its live screen, one view for as long as it runs.
+    var screenView: NSView { get }
+    /// A tab is about to stop showing it.
+    func leaveWindow()
+    /// The picture for its card; nil before the first one.
+    func cardPicture() -> CGImage?
+    func requestStop() throws
+    func turnOff() async
+}
+
+extension MachineRuntime: RunningMachine {
+    var libraryState: MachineLibrary.State {
+        if stopping { return .stopping }
+        switch vm.state {
+        case .starting, .resuming, .restoring: return .starting
+        case .paused, .pausing, .saving: return .paused
+        case .stopping: return .stopping
+        case .stopped, .error: return .stopping   // reported by onStop in a moment
+        default: return .running
+        }
+    }
+    var screenView: NSView { view }
+    func cardPicture() -> CGImage? { ScreenshotRule.direct(screen) ? ViewPicture.take(view) : nil }
+}
+
+/// machines/<name>/runtime.lock: held for as long as anything uses the machine's disk.
+enum RuntimeLock {
+    static func take(_ directory: URL) throws -> Int32 {
+        let lock = open(directory.appendingPathComponent("runtime.lock").path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard lock >= 0 else { throw Failure("Cannot open VM lock") }
+        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { close(lock); throw Failure("VM is already running") }
+        return lock
+    }
+}
+
+/// One Windows virtual machine running in this process: its QEMU (WindowsEngine), its screen (WindowsScreen) and the same
+/// mailbox the command line and agents use for a macOS one, so `sparehost start`, `action`, `stop` and the MCP tools work alike.
+@MainActor
+final class WindowsRuntime: RunningMachine {
+    let machine: Machine
+    var name: String { machine.name }
+    let directory: URL
+    let exchange: URL
+    let log: (String) -> Void
+    let screen = ScreenLink()
+    private let mailbox: Mailbox
+    private let engine: QEMUProcess
+    private var lock: Int32
+    private var loop: Task<Void, Never>?
+    private var input: Task<Void, Never>?
+    private var state = "starting"
+    private var finished = false
+    private(set) var stopping = false
+    var stopDeadline: Date?
+    var onStop: ((WindowsRuntime, Error?) -> Void)?
+    var onShow: (() -> Void)?
+    var onHide: (() -> Void)?
+    var onSlowStop: (() -> Void)?
+
+    private(set) lazy var view = WindowsScreenView(link: screen, size: NSSize(width: machine.width, height: machine.height))
+    var screenView: NSView { view }
+
+    init(machine: Machine, directory: URL, log: @escaping (String) -> Void) throws {
+        self.machine = machine
+        self.directory = directory
+        self.log = log
+        exchange = directory.appendingPathComponent("exchange")
+        lock = try RuntimeLock.take(directory)
+        do {
+            mailbox = try Mailbox(directory.appendingPathComponent("host-control"), create: true)
+            _ = try Mailbox(exchange, create: true)
+            engine = try QEMUProcess(machine: machine, directory: directory, mode: .run,
+                                     sound: SparehostPrefs.bool(vm: machine.name, "sound", default: true), lock: lock)
+        } catch { close(lock); throw error }
+        screen.log = log
+    }
+    deinit { if lock >= 0 { close(lock) } }
+
+    func start() async throws {
+        do {
+            try await engine.start()
+            engine.onExit = { [weak self] in Task { @MainActor in self?.finish() } }
+            guard engine.isRunning else { throw engine.endError ?? Failure("The Windows engine stopped.") }
+            try await screen.connect(engine.screenPath)
+        } catch {
+            engine.onExit = nil
+            if engine.isRunning { await engine.quit() }
+            finished = true
+            state = "stopped"
+            if lock >= 0 { close(lock); lock = -1 }
+            throw error
+        }
+        state = "running"
+        _ = view   // takes the pictures from the first one, shown or not
+        log("VM '\(machine.name)' is running (Windows, QEMU PID \(engine.pid)).")
+        loop = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled {
+                do { 
+                    for request in try mailbox.requests() {
+                        // Typing can take minutes. Agents' mouse and keys wait for each other, and nothing else waits for them.
+                        guard request.action == "drive", !["status", "screenshot", "snapshot"].contains(request.arguments["verb"] ?? "") else { await handle(request); continue }
+                        let before = input
+                        input = Task { @MainActor [weak self] in
+                            await before?.value
+                            if request.deadline > Date() { await self?.handle(request) }
+                        }
+                    }
+                }
+                catch { log(error.localizedDescription) }
+                if let stopDeadline, Date() > stopDeadline {
+                    log("Guest shutdown is taking longer than 60 seconds. Use stop --force if needed.")
+                    self.stopDeadline = nil
+                    onSlowStop?()
+                }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+    }
+
+    var stateName: String { finished ? "stopped" : stopping ? "stopping" : state }
+    var libraryState: MachineLibrary.State {
+        if stopping || finished { return .stopping }
+        return state == "starting" ? .starting : state == "paused" ? .paused : .running
+    }
+    func leaveWindow() { view.removeFromSuperview() }
+    func cardPicture() -> CGImage? { screen.picture }
+
+    /// The power button, as on a PC: Windows shuts itself down.
+    func requestStop() throws {
+        guard !stopping else { return }
+        guard state == "running" else { throw Failure("It is \(state).") }
+        stopping = true
+        stopDeadline = Date().addingTimeInterval(60)
+        log("Asked Windows to shut down.")
+        Task { do { try await engine.send("system_powerdown") } catch { log("stop: \(error.localizedDescription)") } }
+    }
+
+    /// Cuts the power: anything unsaved inside it is lost.
+    func turnOff() async {
+        log("Turning the virtual machine off.")
+        await engine.quit()
+        finish()
+    }
+
+    private func finish() {
+        guard !finished else { return }
+        finished = true
+        stopping = false
+        stopDeadline = nil
+        loop?.cancel(); loop = nil
+        screen.close()
+        if lock >= 0 { close(lock); lock = -1 }
+        let error = engine.endError
+        log(error.map { "The virtual machine stopped: \($0.localizedDescription)" } ?? "Windows shut down.")
+        onStop?(self, error)
+    }
+
+    private func handle(_ request: Request) async {
+        do {
+            var values: [String: String] = [:]
+            switch request.action {
+            case "status": values = ["name": machine.name, "state": stateName, "pid": String(getpid()), "os": GuestOS.windows.rawValue]
+            case "show": onShow?()
+            case "hide": onHide?()
+            case "drive": values = try await WindowsDrive.run(request, on: self)
+            case "set":
+                let setting = try SettingsCatalog.named(request.arguments["setting"] ?? "", scope: .machine)
+                try SettingsApply.apply(setting, machine: machine.name, value: request.arguments["value"] ?? "", store: MachineLibrary.shared.store)
+            case "mute", "share-camera": throw Failure(SettingsCatalog.macOnly(request.action))
+            case "pause": try await engine.send("stop"); state = "paused"
+            case "resume": try await engine.send("cont"); state = "running"
+            case "stop":
+                if request.arguments["force"] == "true" {
+                    try mailbox.respond(Reply(id: request.id, values: ["state": "stopped"]))
+                    await turnOff()
+                    return
+                }
+                guard !stopping else { throw Failure("Shutdown is already in progress") }
+                try requestStop()
+                values["state"] = "shutdown-requested"
+            default: throw Failure("Unknown lifecycle action")
+            }
+            if ["pause", "resume"].contains(request.action) { NotificationCenter.default.post(name: MachineLibrary.changed, object: name) }
+            try mailbox.respond(Reply(id: request.id, values: values))
+        } catch { try? mailbox.respond(Reply(id: request.id, error: error.localizedDescription)) }
+    }
+}
+
+// MARK: - Agents' actions
+
+/// `sparehost action NAME …` and the MCP tools on a Windows machine: the same verbs, arguments and replies as GuestDrive's.
+@MainActor
+enum WindowsDrive {
+    private static let left: UInt8 = 1, right: UInt8 = 4, up: UInt8 = 8, down: UInt8 = 16
+
+    static func run(_ request: Request, on runtime: WindowsRuntime) async throws -> [String: String] {
+        let arguments = request.arguments, screen = runtime.screen
+        guard runtime.stateName == "running" || runtime.stateName == "stopping" else { throw Failure("It is \(runtime.stateName).") }
+        let scale = runtime.machine.displayScale
+        let size = screen.size
+        guard size.width > 0 else { throw Failure("Its screen has no picture yet. Try again in a few seconds.") }
+        let points = (width: size.width / scale, height: size.height / scale)
+
+        func number(_ key: String, _ range: ClosedRange<Int>) throws -> Int {
+            guard let raw = arguments[key], let value = Int(raw), range.contains(value) else { throw Failure("Invalid \(key); expected \(range)") }
+            return value
+        }
+        func point(_ x: String = "x", _ y: String = "y") throws -> (x: Int, y: Int) {
+            (try number(x, 0...max(0, points.width - 1)) * scale + scale / 2, try number(y, 0...max(0, points.height - 1)) * scale + scale / 2)
+        }
+        func pause(_ milliseconds: UInt64) async { try? await Task.sleep(nanoseconds: milliseconds * 1_000_000) }
+
+        switch arguments["verb"] ?? "" {
+        case "status":
+            return ["driver": "direct", "os": GuestOS.windows.rawValue, "width": String(points.width), "height": String(points.height),
+                    "screenRecording": "true", "accessibility": "true", "version": sparehostVersion]
+        case "screenshot", "snapshot":
+            guard let id = arguments["requestID"], UUID(uuidString: id) != nil else { throw Failure("Missing request id") }
+            guard let image = await screen.freshPicture() else { throw Failure("Its screen has no picture yet. Try again in a few seconds.") }
+            let target = CGSize(width: image.width / scale, height: image.height / scale)
+            let sized = scale == 1 ? image : (GuestDrive.resize(image, to: target) ?? image)
+            guard let png = GuestDrive.pngData(sized) else { throw Failure("Cannot encode the screenshot") }
+            let name = "image-\(id).png"
+            try Mailbox(runtime.exchange).write(png, named: name)
+            return ["image": name, "width": String(sized.width), "height": String(sized.height)]
+        case "click":
+            let at = try point(), button = arguments["button"] == "right" ? right : left
+            screen.pointer(x: at.x, y: at.y, buttons: 0)
+            await pause(40)
+            for _ in 0..<(arguments["double"] == "true" ? 2 : 1) {
+                screen.pointer(x: at.x, y: at.y, buttons: button)
+                await pause(40)
+                screen.pointer(x: at.x, y: at.y, buttons: 0)
+                await pause(60)
+            }
+        case "move":
+            let at = try point()
+            screen.pointer(x: at.x, y: at.y, buttons: 0)
+        case "drag":
+            let start = try point(), end = try point("x2", "y2")
+            let steps = max(4, min(30, Int(hypot(Double(end.x - start.x), Double(end.y - start.y)) / Double(12 * scale))))
+            screen.pointer(x: start.x, y: start.y, buttons: 0)
+            await pause(40)
+            for step in 0...steps {
+                screen.pointer(x: start.x + (end.x - start.x) * step / steps, y: start.y + (end.y - start.y) * step / steps, buttons: left)
+                await pause(15)
+            }
+            screen.pointer(x: end.x, y: end.y, buttons: 0)
+        case "scroll":
+            let at = arguments["x"] != nil ? try point() : (x: size.width / 2, y: size.height / 2)
+            let dy = try number("dy", -1000...1000)
+            if arguments["dx"] != nil, try number("dx", -1000...1000) != 0 { throw Failure("A Windows machine scrolls up and down only (dy).") }
+            screen.pointer(x: at.x, y: at.y, buttons: 0)
+            for _ in 0..<GuestDrive.notches(abs(dy)) {
+                screen.pointer(x: at.x, y: at.y, buttons: dy < 0 ? down : up)
+                screen.pointer(x: at.x, y: at.y, buttons: 0)
+                await pause(20)
+            }
+        case "type":
+            guard let text = arguments["text"], text.utf8.count <= 32768 else { throw Failure("Provide text (maximum 32 KiB)") }
+            let keys = try text.map { character -> (UInt8, Bool) in
+                guard let (code, shift) = NoPortKeys.code(for: character), let key = PCKeys.code(mac: code) else {
+                    throw Failure("“\(character)” isn't on a US keyboard, which is how Sparehost types into Windows. Nothing was typed.")
+                }
+                return (key, shift)
+            }
+            // One change at a time with a short rest: Windows' first minutes are busy, and faster keys were lost (2026-12-15).
+            for (key, shift) in keys {
+                guard runtime.stateName == "running" || runtime.stateName == "stopping" else { throw Failure("It is \(runtime.stateName); the text isn't all typed.") }
+                if shift { screen.key(0x2A, down: true); await pause(12) }
+                screen.key(key, down: true)
+                await pause(12)
+                screen.key(key, down: false)
+                await pause(12)
+                if shift { screen.key(0x2A, down: false); await pause(12) }
+            }
+        case "key":
+            let codes = try keys(arguments["key"] ?? "")
+            for code in codes { screen.key(code, down: true); await pause(20) }
+            for code in codes.reversed() { screen.key(code, down: false); await pause(20) }
+        case let verb: throw Failure("Unknown guest action: \(verb)")
+        }
+        return [:]
+    }
+
+    /// "win+r", "ctrl+alt+delete", "win", "alt+f4": the modifiers in order, then the key. "cmd" is the Windows key too.
+    static func keys(_ chord: String) throws -> [UInt8] {
+        let parts = chord.lowercased().split(separator: "+").map(String.init)
+        guard !parts.isEmpty else { throw Failure("Unknown key: \(chord). Example: win+r, return, ctrl+a") }
+        return try parts.map { part in
+            switch part {
+            case "win", "windows", "super", "meta", "cmd", "command": return 0xDB
+            case "ctrl", "control": return 0x1D
+            case "alt", "option": return 0x38
+            case "shift": return 0x2A
+            case "insert": return 0xD2
+            case "menu", "apps": return 0xDD
+            default:
+                guard let mac = GuestRuntime.keys[part], let key = PCKeys.code(mac: UInt16(mac)) else {
+                    throw Failure("Unknown key: \(chord). Example: win+r, return, ctrl+a")
+                }
+                return key
+            }
+        }
+    }
+}

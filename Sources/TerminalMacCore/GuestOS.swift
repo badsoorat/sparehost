@@ -1,0 +1,30 @@
+import Foundation
+
+/// What a virtual machine runs. macOS runs on Apple's Virtualization framework; Windows 11 (Arm) runs on QEMU, a program
+/// inside the app (1.2.0). A machine.json from before 1.2.0 says nothing, which means macOS.
+public enum GuestOS: String, Codable, Equatable, Sendable {
+    case macOS = "macos"
+    case windows
+}
+
+extension Machine {
+    public var guest: GuestOS { os ?? .macOS }
+    public var isWindows: Bool { guest == .windows }
+}
+
+/// "Windows 11 26H2" from a build number such as "26300.9457".
+public enum WindowsName {
+    public static let title = "Windows 11"
+    static let releases: [Int: String] = [22000: "21H2", 22621: "22H2", 22631: "23H2", 26100: "24H2", 26200: "25H2", 26300: "26H2", 28000: "26H1"]
+    public static func full(build: String?) -> String {
+        guard let build, let major = Int(build.split(separator: ".").first ?? ""), let release = releases[major] else { return title }
+        return "\(title) \(release)"
+    }
+}
+
+/// A socket's path is at most 103 bytes on macOS, and a machine's folder can be deeper than that, so its sockets live in a
+/// short folder of their own.
+public enum SocketPath {
+    public static let limit = 103
+    public static func fits(_ path: String) -> Bool { path.utf8.count <= limit }
+}

@@ -1,0 +1,14 @@
+Sparehost, 2026-12-17: the virtual keyboard remembered 16 key movements and silently dropped the rest when Windows was busy
+for a moment, key releases included, which left the Windows key held down. 1024 covers several seconds of typing.
+--- a/include/hw/input/hid.h
++++ b/include/hw/input/hid.h
+@@ -12,7 +12,8 @@
+     int32_t dz, buttons_state;
+ } HIDPointerEvent;
+ 
+-#define QUEUE_LENGTH    16 /* should be enough for a triple-click */
++/* Changed by Sparehost, 2026-12-17 (was 16): no key is lost while the guest is busy. */
++#define QUEUE_LENGTH    1024
+ #define QUEUE_MASK      (QUEUE_LENGTH-1u)
+ #define QUEUE_INCR(v)   ((v)++, (v) &= QUEUE_MASK)
+ 

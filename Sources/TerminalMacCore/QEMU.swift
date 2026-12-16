@@ -1,0 +1,114 @@
+import Foundation
+
+/// The command that runs a Windows virtual machine with QEMU (Contents/Helpers/qemu): Apple's hypervisor, no network port,
+/// a control socket (QMP) and a screen socket (VNC), both only for this user's own programs. Files of the machine are named
+/// relative to its folder, where QEMU runs.
+public struct QEMUCommand {
+    public enum Mode: Equatable {
+        /// Windows Setup from its disc, with the answer disk.
+        case install(disc: String)
+        /// Windows' first start: the answer disk is still there for its last step.
+        case firstStart
+        case run
+    }
+
+    public static let disk = "windows.img", firmwareNotes = "firmware-vars.fd", firmware = "firmware-code.fd"
+    public static let answers = "answers.img", serial = "serial.log", log = "qemu.log"
+
+    public var machine: Machine
+    public var mode: Mode
+    /// The engine's share folder (the keyboard list QEMU's screen socket needs).
+    public var share: String
+    public var control: String
+    public var screen: String
+    public var sound: Bool
+
+    public init(machine: Machine, mode: Mode, share: String, control: String, screen: String, sound: Bool) {
+        self.machine = machine; self.mode = mode; self.share = share; self.control = control; self.screen = screen; self.sound = sound
+    }
+
+    /// QEMU splits its options at commas; a comma in a path is written twice.
+    public static func escaped(_ path: String) -> String { path.replacingOccurrences(of: ",", with: ",,") }
+
+    public var arguments: [String] {
+        var list = ["-name", "sparehost", "-nodefaults", "-no-user-config", "-L", share,
+                    "-machine", "virt", "-accel", "hvf", "-cpu", "host",
+                    // One processor with several cores: Windows Pro uses two processors at most.
+                    "-smp", "cpus=\(machine.cpu),sockets=1,cores=\(machine.cpu),threads=1", "-m", "\(machine.memoryGiB)G",
+                    "-rtc", "base=localtime",
+                    "-drive", "if=pflash,format=raw,readonly=on,file=\(Self.firmware)",
+                    "-drive", "if=pflash,format=raw,file=\(Self.firmwareNotes)",
+                    // 8 ports: with the usual 4, QEMU puts the later devices behind a slow USB 1 hub.
+                    "-device", "qemu-xhci,id=usb,p2=8,p3=8", "-device", "usb-kbd,bus=usb.0", "-device", "usb-tablet,bus=usb.0",
+                    "-drive", "if=none,id=system,format=raw,discard=unmap,file=\(Self.disk)",
+                    "-device", "nvme,drive=system,serial=sparehost,bootindex=1"]
+        // Setup has no driver for the virtual screen card yet, so it draws on the firmware's plain 800 x 600 one.
+        if case .install = mode { list += ["-device", "ramfb"] }
+        else { list += ["-device", "virtio-gpu-pci,xres=\(machine.width * machine.displayScale),yres=\(machine.height * machine.displayScale)"] }
+        if case .install(let disc) = mode {
+            list += ["-drive", "if=none,id=disc,media=cdrom,readonly=on,file=\(Self.escaped(disc))", "-device", "usb-storage,bus=usb.0,drive=disc,bootindex=0"]
+        }
+        if mode != .run {
+            // Removable: Windows Setup looks for its answers only on such a disk. On the start list (last): the firmware
+            // wakes only the USB disks on it, and its shell then finds startup.nsh there (2026-12-17).
+            list += ["-drive", "if=none,id=answers,format=raw,file=\(Self.answers)", "-device", "usb-storage,bus=usb.0,drive=answers,removable=on,bootindex=2"]
+        }
+        if machine.network { list += ["-netdev", "user,id=net", "-device", "virtio-net-pci,netdev=net,romfile="] } else { list += ["-nic", "none"] }
+        if mode == .run { list += ["-audiodev", sound ? "coreaudio,id=sound" : "none,id=sound", "-device", "usb-audio,bus=usb.0,audiodev=sound"] }
+        // No wait after each key: by default QEMU rests 10 ms, holds about 340 key movements and silently drops the rest, so a
+        // long text typed on a busy Mac lost letters and Shift (2026-12-17).
+        list += ["-qmp", "unix:\(Self.escaped(control)),server=on,wait=off", "-vnc", "unix:\(Self.escaped(screen)),key-delay-ms=0",
+                 "-display", "none", "-monitor", "none", "-serial", "file:\(Self.serial)",
+                 // Sparehost gone (a crash, Force Quit): QEMU ends too, as Apple's virtual Macs do.
+                 "-run-with", "exit-with-parent=on"]
+        return list
+    }
+}
+
+/// QEMU's control protocol (QMP): one JSON object on each line.
+public enum QMPMessage: Equatable {
+    case greeting
+    case reply(id: Int?, values: [String: String])
+    case failure(id: Int?, message: String)
+    /// "SHUTDOWN", with "reason" "guest-shutdown" and "guest" "true".
+    case event(String, [String: String])
+
+    public static func parse(_ line: Data) -> QMPMessage? {
+        guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return nil }
+        func flat(_ value: Any?) -> [String: String] {
+            guard let dictionary = value as? [String: Any] else { return [:] }
+            return dictionary.compactMapValues { item in
+                if let number = item as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue ? "true" : "false" }
+                if let text = item as? String { return text }
+                return (item as? NSNumber)?.stringValue
+            }
+        }
+        let id = object["id"] as? Int
+        if object["QMP"] != nil { return .greeting }
+        if let event = object["event"] as? String { return .event(event, flat(object["data"])) }
+        if let error = object["error"] as? [String: Any] { return .failure(id: id, message: error["desc"] as? String ?? "QEMU refused") }
+        if object["return"] != nil { return .reply(id: id, values: flat(object["return"])) }
+        return nil
+    }
+
+    public static func command(_ name: String, _ arguments: [String: Any] = [:], id: Int) -> Data {
+        var object: [String: Any] = ["execute": name, "id": id]
+        if !arguments.isEmpty { object["arguments"] = arguments }
+        return ((try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()) + Data([0x0A])
+    }
+}
+
+/// Cuts a stream of bytes into lines.
+public struct LineCutter {
+    private var rest = Data()
+    public init() {}
+    public mutating func feed(_ data: Data) -> [Data] {
+        rest += data
+        var lines: [Data] = []
+        while let end = rest.firstIndex(of: 0x0A) {
+            lines.append(Data(rest[rest.startIndex..<end].filter { $0 != 0x0D }))
+            rest = Data(rest[rest.index(after: end)...])
+        }
+        return lines
+    }
+}

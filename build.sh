@@ -134,6 +134,16 @@ mkdir -p "$NEW/Contents/Frameworks"
 ditto "$SPARKLE/Sparkle.framework" "$NEW/Contents/Frameworks/Sparkle.framework"
 rm -rf "$NEW/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$NEW/Contents/Frameworks/Sparkle.framework/XPCServices"
 
+# 4b. The Windows engine (1.2.0): QEMU, a program of its own, built from source by qemu/build-qemu.sh (a few minutes the
+#     first time; later builds reuse it). Its licences go with the others; release.sh publishes its source.
+QEMU="$(WORK="$WORK" bash qemu/build-qemu.sh)"
+HELPER="$NEW/Contents/Helpers/qemu"
+ENGINE="$NEW/Contents/Resources/windows-engine"   # its firmware and the Windows drivers: macOS wants only programs in Helpers
+mkdir -p "$HELPER" "$ENGINE"
+ditto "$QEMU/bin" "$HELPER/bin"; ditto "$QEMU/lib" "$HELPER/lib"
+ditto "$QEMU/share" "$ENGINE/share"; ditto "$QEMU/drivers" "$ENGINE/drivers"
+cp "$QEMU"/licenses/* "$NEW/Contents/Resources/Licenses/"
+
 # 5. Sign with Sparehost's own certificate, so every version is the same app to macOS (it keeps permissions across
 #    updates) and the updater accepts the next one. Without the certificate (someone else building), ad hoc.
 #    Hardened runtime and the one entitlement terminal-mac uses. The guest helper inside keeps the release's signature.
@@ -144,6 +154,9 @@ SPK="$NEW/Contents/Frameworks/Sparkle.framework/Versions/B"
 for part in "$SPK/Autoupdate" "$SPK/Updater.app" "$NEW/Contents/Frameworks/Sparkle.framework"; do
   codesign --force --sign "$SIGN_IDENTITY" --timestamp=none --options runtime "$part"
 done
+for part in "$HELPER"/lib/*; do codesign --force --sign "$SIGN_IDENTITY" --timestamp=none --options runtime "$part"; done
+codesign --force --sign "$SIGN_IDENTITY" --timestamp=none --options runtime --identifier io.github.badsoorat.sparehost.qemu \
+  --entitlements resources/qemu.entitlements "$HELPER/bin/qemu-system-aarch64"
 codesign --force --sign "$SIGN_IDENTITY" --timestamp=none --options runtime --identifier io.github.badsoorat.sparehost \
   --entitlements resources/terminal-mac.entitlements "$NEW"
 codesign --verify --deep --strict "$NEW"
@@ -154,4 +167,5 @@ mv "$NEW" "$DIST/Sparehost.app"
 echo "Built (not installed): $DIST/Sparehost.app  (Sparehost $SPAREHOST, source $SOURCE_HASH)"
 echo "  host: build $APP_BUILD, signed $( [ "$SIGN_IDENTITY" = - ] && echo "ad hoc" || echo "\"$SIGN_IDENTITY\""), Sparkle inside, hardened runtime, $(codesign -d --entitlements - --xml "$DIST/Sparehost.app" 2>/dev/null | grep -o 'com.apple.security.virtualization')"
 echo "  guest helper: the release's own, CDHash $GUEST_CDHASH"
+echo "  Windows engine: $("$DIST/Sparehost.app/Contents/Helpers/qemu/bin/qemu-system-aarch64" --version | head -1)"
 echo "  Sparehost Companion: build $CLIP_BUILD, ad hoc"

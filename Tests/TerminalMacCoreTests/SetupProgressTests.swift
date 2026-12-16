@@ -39,7 +39,7 @@ final class SetupProgressTests: XCTestCase {
         XCTAssertEqual(progress.amount, "34% installed")
         XCTAssertEqual(progress.percent, 34)
         _ = progress.read("macOS is installed in 'vm2'.")
-        XCTAssertEqual(progress.status, "macOS Monterey 12.7.6 is installed. Starting the virtual Mac…")
+        XCTAssertEqual(progress.status, "macOS Monterey 12.7.6 is installed. Starting it…")
         XCTAssertNil(progress.amount)
     }
 
@@ -47,7 +47,7 @@ final class SetupProgressTests: XCTestCase {
         var progress = SetupProgress()
         XCTAssertEqual(progress.macOS, "macOS")
         XCTAssertTrue(progress.read("Waiting for the other virtual Mac's download of this macOS…"))
-        XCTAssertEqual(progress.status, "Waiting for the other virtual Mac's download of macOS…")
+        XCTAssertEqual(progress.status, "Waiting for the other setup's download of macOS…")
         XCTAssertFalse(progress.read("sparehost: Apple's server answered 503"))
         XCTAssertEqual(progress.lastError, "Apple's server answered 503")
         XCTAssertFalse(progress.read("something else"))

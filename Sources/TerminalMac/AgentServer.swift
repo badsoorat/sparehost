@@ -19,6 +19,14 @@ final class AgentServer {
     Take another screenshot after actions to check the result. If the guest is at its login \
     screen or a macOS permission prompt appears, ask the user to handle it.
     """
+    static let windowsInstructions = """
+    Controls a separate Windows 11 virtual machine, not the user's own desktop. Call `screenshot` first; every \
+    x/y is a pixel in that screenshot (top-left origin), which equals the Windows screen's pixels. \
+    Take another screenshot after actions to check the result. The Windows key is `win` (win, win+r); \
+    shortcuts use ctrl (ctrl+c). Scrolling is up and down only. If Windows asks for a password, \
+    a licence or a permission, ask the user to handle it.
+    """
+    private var isWindows: Bool { (try? store.load(name))?.isWindows == true }
 
     private static func schema(_ properties: [String: Any], required: [String] = []) -> [String: Any] {
         ["type": "object", "properties": properties, "required": required, "additionalProperties": false]
@@ -26,7 +34,7 @@ final class AgentServer {
     private static let point: [String: Any] = ["type": "integer", "minimum": 0]
     private static let after: [String: Any] = ["type": "boolean", "description": "Also return a screenshot taken shortly after the action."]
     static let tools: [[String: Any]] = [
-        ["name": "screenshot", "description": "Capture the virtual Mac's screen. Coordinates for other tools are pixels in this image.",
+        ["name": "screenshot", "description": "Capture the virtual machine's screen. Coordinates for other tools are pixels in this image.",
          "inputSchema": schema([:]), "annotations": ["readOnlyHint": true]],
         ["name": "click", "description": "Click at a point. clicks: 2 double-clicks, 3 triple-clicks.",
          "inputSchema": schema(["x": point, "y": point, "button": ["type": "string", "enum": ["left", "right"]],
@@ -39,9 +47,9 @@ final class AgentServer {
          "inputSchema": schema(["x": point, "y": point, "dy": ["type": "integer"], "dx": ["type": "integer"], "screenshot": after], required: ["x", "y", "dy"])],
         ["name": "type", "description": "Type literal text into the focused field. Use `key` for return, tab and shortcuts.",
          "inputSchema": schema(["text": ["type": "string"], "screenshot": after], required: ["text"])],
-        ["name": "key", "description": "Press a key or chord: return, tab, escape, backspace, up, cmd+space, cmd+tab, cmd+c, cmd+shift+... Modifiers: cmd, ctrl, alt, shift.",
+        ["name": "key", "description": "Press a key or chord: return, tab, escape, backspace, up, cmd+space, cmd+tab, cmd+c, cmd+shift+... Modifiers: cmd, ctrl, alt, shift; on Windows win too (win+r, ctrl+alt+delete).",
          "inputSchema": schema(["key": ["type": "string"], "screenshot": after], required: ["key"])],
-        ["name": "status", "description": "Report whether the VM is running and the guest helper has its privacy permissions.",
+        ["name": "status", "description": "Report whether the VM is running, its screen size, and (macOS) the guest helper's privacy permissions.",
          "inputSchema": schema([:]), "annotations": ["readOnlyHint": true]]
     ]
 
@@ -59,7 +67,7 @@ final class AgentServer {
                     "protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18",
                     "capabilities": ["tools": [:]],
                     "serverInfo": ["name": "sparehost", "version": sparehostVersion],
-                    "instructions": Self.instructions]])
+                    "instructions": isWindows ? Self.windowsInstructions : Self.instructions]])
             case "ping": send(["jsonrpc": "2.0", "id": id, "result": [:]])
             case "tools/list": send(["jsonrpc": "2.0", "id": id, "result": ["tools": Self.tools]])
             case "tools/call":
@@ -100,7 +108,9 @@ final class AgentServer {
             var arguments = ["x": try int("x"), "y": try int("y"), "dy": try int("dy")]
             if a["dx"] != nil { arguments["dx"] = try int("dx") }
             requests = [Request(action: "scroll", arguments: arguments, timeout: 10)]
-        case "type": requests = [Request(action: "type", arguments: ["text": try string("text")], timeout: 30)]
+        case "type":
+            let text = try string("text")
+            requests = [Request(action: "type", arguments: ["text": text], timeout: GuestActions.typingTime(text))]
         case "key": requests = [Request(action: "key", arguments: ["key": try string("key")], timeout: 10)]
         default: throw Failure("Unknown tool: \(tool)")
         }
@@ -135,7 +145,11 @@ final class AgentServer {
                 ["type": "text", "text": "Screen: \(image.width)×\(image.height). Use these pixel coordinates."]]
     }
 
-    private func exchange() throws -> Mailbox { try Mailbox(store.directory(name).appendingPathComponent("exchange")) }
+    private func exchange() throws -> Mailbox {
+        let folder = try store.directory(name).appendingPathComponent("exchange")
+        guard FileManager.default.fileExists(atPath: folder.path) else { throw CLI.settingUp(name) }
+        return try Mailbox(folder)
+    }
     /// through the process running the virtual Mac (GuestDrive), falling back to the guest helper.
     private func guest(_ request: Request, mailbox: Mailbox? = nil) async throws -> Reply {
         try requireRunning()
@@ -144,13 +158,13 @@ final class AgentServer {
     /// Checked per call, so the server starts (and lists its tools) before any VM exists.
     private func requireRunning() throws {
         guard (try? store.load(name)) != nil else {
-            throw Failure("No virtual Mac named '\(name)' exists yet. Ask the user whether to run `sparehost setup\(name == "default" ? "" : " " + name)`: it downloads macOS from Apple (several GB) and sets it up with nobody at it.")
+            throw Failure("No virtual machine named '\(name)' exists yet. Ask the user whether to run `sparehost setup\(name == "default" ? "" : " " + name)`: it downloads macOS from Apple (several GB) and sets it up with nobody at it.")
         }
         let directory = try store.directory(name)
         guard CLI.isRunning(directory) else { throw Failure("VM '\(name)' is stopped. Ask the user to run: sparehost start \(name)") }
     }
     private func explain(_ error: Error) -> String {
-        if let timeout = error as? MailboxTimeout, !timeout.pickedUp {
+        if let timeout = error as? MailboxTimeout, !timeout.pickedUp, !isWindows {
             return "The virtual Mac has no logged-in session (it is probably at its login screen) or its guest helper is not running. Ask the user to sign in to the VM, for example with `terminal-mac view \(name)` and Ctrl+O."
         }
         return error.localizedDescription

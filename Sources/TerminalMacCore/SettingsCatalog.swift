@@ -47,11 +47,19 @@ public enum SettingsCatalog {
         SettingInfo(name: "screen", scope: .machine, title: "Screen", kind: .screen),
     ]
 
+    /// What a Windows machine has of them; the others work through Sparehost Companion, a Mac app.
+    public static let onWindows: Set<String> = ["sound"]
+    public static func macOnly(_ name: String) -> String { "\(name) is only for a virtual Mac. A Windows machine has: \(onWindows.sorted().joined(separator: ", "))." }
+    /// The settings a machine has.
+    public static func machine(_ guest: GuestOS) -> [SettingInfo] {
+        all.filter { $0.scope == .machine && (guest == .macOS || onWindows.contains($0.name)) }
+    }
+
     public static func named(_ name: String, scope: SettingInfo.Scope) throws -> SettingInfo {
         if let found = all.first(where: { $0.name == name.lowercased() && $0.scope == scope }) { return found }
         let names = all.filter { $0.scope == scope }.map(\.name).joined(separator: ", ")
         throw Failure(scope == .app ? "Unknown Sparehost setting '\(name)'. Settings: \(names)"
-                                    : "Unknown virtual Mac setting '\(name)'. Settings: \(names)")
+                                    : "Unknown setting '\(name)'. Settings: \(names)")
     }
 
     /// on/off (also true/false, yes/no, 1/0) for a switch; sharp/standard for the screen. Returns the canonical value.

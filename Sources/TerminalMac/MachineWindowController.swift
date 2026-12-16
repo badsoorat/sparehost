@@ -215,7 +215,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         select(order[(index + step + order.count) % order.count])
     }
 
-    @objc private func newPicked(_ sender: Any?) { showHome(); homeModel.newVirtualMac() }
+    @objc private func newPicked(_ sender: Any?) { showHome(); homeModel.newVirtualMachine() }
 
     @objc private func tabPicked(_ sender: NSSegmentedControl) {
         let index = sender.selectedSegment
@@ -242,7 +242,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         tabs = tabs.filter { seen.insert($0).inserted }
         // Every running virtual Mac has a tab: one started some other way (the command line) gets one in Home's window.
         if Self.home === self {
-            for name in library.runtimes.keys.sorted() where Self.containing(name) == nil { tabs.append(name) }
+            for name in library.runningMachines.map(\.name) where Self.containing(name) == nil { tabs.append(name) }
         }
         if tabs.isEmpty, !hasHome || closeWhenStopped { window.close(); return }
         if !onHome, !tabs.contains(selected) { selected = hasHome ? Self.homeID : tabs[0] }
@@ -254,11 +254,11 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         window.title = onHome ? "Home" : library.title(selected)
     }
 
-    /// Sync clipboard and ‹ › ▦ act on a virtual Mac: Home has none, so they hide there.
+    /// Sync clipboard and ‹ › ▦ act on a virtual Mac: Home and a Windows machine have none, so they hide there.
     private func refreshVMButtons() {
         guard #available(macOS 15.0, *) else { return }
         let vmItems = Set(bar.trailingItemIdentifiers).subtracting([.space, .flexibleSpace])
-        for item in window?.toolbar?.items ?? [] where vmItems.contains(item.itemIdentifier) { item.isHidden = onHome }
+        for item in window?.toolbar?.items ?? [] where vmItems.contains(item.itemIdentifier) { item.isHidden = onHome || library.isWindows(selected) }
         for item in window?.toolbar?.items ?? [] where item.itemIdentifier == Self.newItemID { item.isHidden = !onHome }
     }
 
@@ -302,7 +302,14 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
                          mic: micToggle(for: runtime), camera: cameraToggle(for: runtime), vmName: name)
             return
         }
-        bar.retarget(view: nil, sharp: false, clipboard: nil, mic: nil, vmName: name)
+        if let windows = library.windows[name] {
+            starting.remove(name)
+            showSetupBanner(false)
+            show(windows.view)
+            bar.retarget(view: nil, sharp: false, clipboard: nil, mic: nil, vmName: nil)
+            return
+        }
+        bar.retarget(view: nil, sharp: false, clipboard: nil, mic: nil, vmName: library.isWindows(name) ? nil : name)
         stoppedModel.title = library.title(name)
         let version = library.machine(name)?.versionTitle
         stoppedModel.busy = starting.contains(name)
@@ -439,12 +446,13 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         // A virtual Mac's view leaving the window goes backstage (1.0.2.3), so its screenshots stay current.
         for shown in container.subviews where shown !== cameraStrip {
             if let runtime = MachineLibrary.shared.runtimes.values.first(where: { $0.viewMade && $0.view === shown }) { runtime.leaveWindow() }
+            else if let windows = library.windows.values.first(where: { $0.view === shown }) { windows.leaveWindow() }
             else { shown.removeFromSuperview() }
         }
         view.frame = contentFrame
         view.autoresizingMask = [.width, .height]
         container.addSubview(view, positioned: .below, relativeTo: nil)   // under the camera's strip, when it shows
-        if view is VZVirtualMachineView { window?.makeFirstResponder(view) }
+        if view is VZVirtualMachineView || view is WindowsScreenView { window?.makeFirstResponder(view) }
     }
 
     private func toggle(for runtime: MachineRuntime) -> ClipboardToggle? {
@@ -494,7 +502,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     /// Starts a virtual Mac in a tab of this window (its tab opens now and goes again if it can't start).
     func start(_ name: String) {
-        guard library.runtimes[name] == nil, !starting.contains(name) else { return }
+        guard library.running(name) == nil, !starting.contains(name) else { return }
         closeWhenStopped = false   // something new runs here: an earlier close no longer applies
         starting.insert(name)
         if !tabs.contains(name) { tabs.append(name) }
@@ -559,8 +567,8 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         guard SparehostPrefs.bool(vm: nil, "askBeforeShutDown", default: true), let window else { go(); return }
         let alert = NSAlert()
         let titles = names.map { library.title($0) }
-        alert.messageText = titles.count == 1 ? "Shut down “\(titles[0])”?" : "Shut down \(titles.count) virtual Macs?"
-        alert.informativeText = "It shuts down like a Mac does. If it asks anything first, you'll see it in its tab."
+        alert.messageText = titles.count == 1 ? "Shut down “\(titles[0])”?" : "Shut down \(titles.count) virtual machines?"
+        alert.informativeText = "It shuts down by itself, as from its own menu. If it asks anything first, you'll see it in its tab."
         alert.addButton(withTitle: "Shut Down")
         alert.addButton(withTitle: "Cancel")
         alert.showsSuppressionButton = true
@@ -574,7 +582,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     /// Machine ▸ Shut Down and Home's Shut Down: its tab goes once it has stopped.
     func shutDownKeepingTab(_ name: String) {
-        guard library.runtimes[name] != nil else { return }
+        guard library.running(name) != nil else { return }
         confirmShutDown([name]) { [weak self] in
             Task { @MainActor in
                 do { try await MachineLibrary.shared.requestStop(name) }
@@ -593,7 +601,8 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         showWindow(nil)
         let alert = NSAlert()
         alert.messageText = "“\(library.title(name))” hasn't shut down"
-        alert.informativeText = "macOS doesn't answer Shut Down while it's being set up or while it's asking something. Answer it in the window, or turn it off. Turning it off loses anything unsaved inside it."
+        alert.informativeText = library.isWindows(name) ? "Windows may be finishing an update, or asking something. Answer it in the window, or turn it off. Turning it off loses anything unsaved inside it."
+            : "macOS doesn't answer Shut Down while it's being set up or while it's asking something. Answer it in the window, or turn it off. Turning it off loses anything unsaved inside it."
         alert.addButton(withTitle: "Keep Waiting")
         alert.addButton(withTitle: "Turn Off")
         slowStopSheet = alert
@@ -604,7 +613,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
                 Task { @MainActor in await MachineLibrary.shared.turnOff(name) }
             } else if response == .alertFirstButtonReturn {
                 // Asked again after another minute.
-                MachineLibrary.shared.runtimes[name]?.stopDeadline = Date().addingTimeInterval(60)
+                MachineLibrary.shared.running(name)?.stopDeadline = Date().addingTimeInterval(60)
             }
         }
     }
@@ -679,7 +688,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
             let strip = TabStrip(target: self, action: #selector(tabPicked(_:)))
             let item = NSToolbarItem(itemIdentifier: id)
             item.view = strip
-            item.label = "Virtual Macs"
+            item.label = "Virtual Machines"
             item.paletteLabel = "Tabs"
             item.autovalidates = false
             if #available(macOS 15.0, *) { item.isHidden = tabs.isEmpty }
@@ -690,10 +699,10 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
             return item
         case Self.newItemID:
             let item = NSToolbarItem(itemIdentifier: id)
-            item.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "New Virtual Mac")
-            item.label = "New Virtual Mac"
-            item.paletteLabel = "New Virtual Mac"
-            item.toolTip = "Make a new virtual Mac"
+            item.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "New Virtual Machine")
+            item.label = "New Virtual Machine"
+            item.paletteLabel = "New Virtual Machine"
+            item.toolTip = "Make a new virtual machine"
             item.isBordered = false
             item.target = self
             item.action = #selector(newPicked(_:))
@@ -770,7 +779,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        if let view = container.subviews.first as? VZVirtualMachineView { window?.makeFirstResponder(view) }
+        if let view = container.subviews.first, view is VZVirtualMachineView || view is WindowsScreenView { window?.makeFirstResponder(view) }
         WindowToolbar.applyFullScreenBar()   // the full-screen toolbar setting may have changed since it went full screen
     }
 

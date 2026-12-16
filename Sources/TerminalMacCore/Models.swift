@@ -64,20 +64,26 @@ public struct Machine: Codable {
     /// The macOS inside, as Sparehost Companion reports it ("26.6.2", "25G..."), or as it was chosen when created.
     public var osVersion: String?
     public var osBuild: String?
+    /// What it runs; nil (every machine.json from before 1.2.0) is macOS. Read it through `guest` (GuestOS.swift).
+    public var os: GuestOS?
     /// What its tab says: the name it was given, else its macOS ("macOS Tahoe"), else "macOS" for the first virtual
-    /// Mac ("default" is never shown) or its folder name.
+    /// Mac ("default" is never shown) or its folder name. A Windows one says "Windows 11".
     public var title: String {
         if let displayName, !displayName.trimmingCharacters(in: .whitespaces).isEmpty { return displayName }
+        if isWindows { return WindowsName.title }
         if let osVersion, let major = Int(osVersion.split(separator: ".").first ?? "") { return MacOSName.title(major: major) }
         return name == "default" ? "macOS" : name
     }
-    /// "macOS Tahoe 26.6.2", or nil before the version is known.
-    public var versionTitle: String? { osVersion.map { MacOSName.full(version: MacOSVersion($0)?.description ?? $0) } }
+    /// "macOS Tahoe 26.6.2", "Windows 11 26H2", or nil before the version is known.
+    public var versionTitle: String? {
+        if isWindows { return WindowsName.full(build: osBuild) }
+        return osVersion.map { MacOSName.full(version: MacOSVersion($0)?.description ?? $0) }
+    }
     public init(name: String, cpu: Int, memoryGiB: Int, diskGiB: Int, width: Int = 1280, height: Int = 800, network: Bool = true, installed: Bool = false, scale: Int? = nil,
-                displayName: String? = nil, osVersion: String? = nil, osBuild: String? = nil) {
+                displayName: String? = nil, osVersion: String? = nil, osBuild: String? = nil, os: GuestOS? = nil) {
         self.name = name; self.cpu = cpu; self.memoryGiB = memoryGiB; self.diskGiB = diskGiB
         self.width = width; self.height = height; self.network = network; self.installed = installed; self.scale = scale
-        self.displayName = displayName; self.osVersion = osVersion; self.osBuild = osBuild
+        self.displayName = displayName; self.osVersion = osVersion; self.osBuild = osBuild; self.os = os
     }
 }
 

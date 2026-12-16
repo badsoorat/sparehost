@@ -13,6 +13,9 @@ extension CLI {
         let name = try args.machineName(default: store.defaultName)
         let directory = try store.directory(name)
         let existing = FileManager.default.fileExists(atPath: directory.appendingPathComponent("machine.json").path) ? try store.load(name) : nil
+        guard existing?.isWindows != true else {
+            throw Failure("“\(name)” is a Windows machine: sparehost start \(name) runs it" + (existing?.installed == true ? "." : ", once sparehost create \(name) --windows --iso PATH has installed it."))
+        }
         let plan = SetupPlan(name: name, machine: existing, hasLocalImage: args.options["ipsw"] != nil)
         if args.flags.contains("plan") {
             let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -54,7 +57,7 @@ extension CLI {
             let cache = InstallerCache(root: store.root)
             if args.options["ipsw"] == nil, !args.flags.contains("keep-installer"), otherSetupRunning(than: name) {
                 // Another virtual Mac is being set up and may be installing from this same file.
-                stderr("Kept the macOS installer for now: another virtual Mac is being set up. Sparehost ▸ Settings ▸ General ▸ Installers can delete it.")
+                stderr("Kept the macOS installer for now: another virtual machine is being set up. Sparehost ▸ Settings ▸ General ▸ Installers can delete it.")
             } else if args.options["ipsw"] == nil, !args.flags.contains("keep-installer"),
                image.deletingLastPathComponent().resolvingSymlinksInPath().path == cache.folder.resolvingSymlinksInPath().path,
                let item = cache.items().first(where: { $0.file.lastPathComponent == image.lastPathComponent }) {
@@ -171,13 +174,13 @@ extension CLI {
         var waiting = false
         while true {
             if let lock = try FileLock.attempt(url) { return lock }
-            if !waiting { stderr("Waiting for the other virtual Mac's download of this macOS…"); waiting = true }
+            if !waiting { stderr("Waiting for the other setup's download of this macOS…"); waiting = true }
             try await Task.sleep(nanoseconds: 2_000_000_000)
         }
     }
 
     /// True while another `up` holds its setup lock (each setup holds `setup-<name>.lock` until it ends).
-    private func otherSetupRunning(than name: String) -> Bool {
+    func otherSetupRunning(than name: String) -> Bool {
         guard let files = try? FileManager.default.contentsOfDirectory(atPath: store.root.path) else { return false }
         return files.contains { file in
             guard file.hasPrefix("setup-"), file.hasSuffix(".lock"), file != "setup-\(name).lock" else { return false }
@@ -218,10 +221,13 @@ extension CLI {
 /// SHA-1 of a large file, read in 8 MB pieces (a restore image is 14-17 GB). Only to compare with the checksum Apple's
 /// download list gives; Apple's framework still checks the image itself.
 enum FileChecksum {
-    static func sha1(_ url: URL) throws -> String {
+    static func sha1(_ url: URL) throws -> String { try sum(url, Insecure.SHA1()) }
+    static func sha256(_ url: URL) throws -> String { try sum(url, SHA256()) }
+
+    private static func sum<H: HashFunction>(_ url: URL, _ empty: H) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        var hasher = Insecure.SHA1()
+        var hasher = empty
         while let chunk = try handle.read(upToCount: 8 * 1024 * 1024), !chunk.isEmpty { hasher.update(data: chunk) }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }

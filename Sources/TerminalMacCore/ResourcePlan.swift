@@ -58,6 +58,11 @@ public struct ResourcePlan: Equatable, Sendable {
     public static let comfortableHeadroomGiB = 25
     /// Free space beyond the download below which the sheet blocks.
     public static let minimumHeadroomGiB = 15
+    /// Windows 11 (1.2.0): what it starts with, the least Microsoft allows, and the room it needs beside its disc
+    /// (it takes 11 GB once installed, about 12 while it installs, and its first updates want the rest).
+    public static let windowsSizes = [11: Size(memoryGiB: 8, cores: 4)]
+    public static let windowsMinimumMemoryGiB = 4, windowsMinimumCores = 2
+    public static let windowsHeadroomGiB = 21, windowsComfortableGiB = 31
     public static let bytesPerGiB: Int64 = 1_073_741_824
     public static let bytesPerGB: Int64 = 1_000_000_000
 
@@ -71,6 +76,7 @@ public struct ResourcePlan: Equatable, Sendable {
     public let freeDiskBytes: Int64
     /// The restore image still to download (0 when it is already on this Mac).
     public let downloadBytes: Int64
+    private let headroomGiB: Int
     public var memoryBytes: UInt64 { UInt64(memoryGiB) * UInt64(Self.bytesPerGiB) }
 
     /// - Parameters:
@@ -85,7 +91,8 @@ public struct ResourcePlan: Equatable, Sendable {
     public init(hostMemoryBytes: UInt64, hostCores: Int, major: Int,
                 minimumMemoryBytes: UInt64, minimumCores: Int,
                 otherVMsMemoryGiB: Int = 0, freeDiskBytes: Int64, downloadBytes: Int64 = 0,
-                sizes: [Int: Size] = ResourcePlan.startingSizes) {
+                sizes: [Int: Size] = ResourcePlan.startingSizes,
+                headroomGiB: Int = ResourcePlan.minimumHeadroomGiB, comfortableGiB: Int = ResourcePlan.comfortableHeadroomGiB) {
         let start = Self.size(for: major, in: sizes)
         let gib = UInt64(Self.bytesPerGiB)
         let minimumMemoryGiB = max(1, Int(minimumMemoryBytes / gib + (minimumMemoryBytes % gib == 0 ? 0 : 1)))
@@ -113,24 +120,34 @@ public struct ResourcePlan: Equatable, Sendable {
         diskGiB = Self.virtualDiskGiB
         self.freeDiskBytes = freeDiskBytes
         self.downloadBytes = max(downloadBytes, 0)
-        disk = Self.diskStatus(freeDiskBytes: freeDiskBytes, downloadBytes: downloadBytes)
+        self.headroomGiB = headroomGiB
+        disk = Self.diskStatus(freeDiskBytes: freeDiskBytes, downloadBytes: downloadBytes, minimum: headroomGiB, comfortable: comfortableGiB)
+    }
+
+    /// The sizes for a new Windows 11 machine.
+    public static func windows(hostMemoryBytes: UInt64, hostCores: Int, otherVMsMemoryGiB: Int, freeDiskBytes: Int64, downloadBytes: Int64) -> ResourcePlan {
+        ResourcePlan(hostMemoryBytes: hostMemoryBytes, hostCores: hostCores, major: 11,
+                     minimumMemoryBytes: UInt64(windowsMinimumMemoryGiB) * UInt64(bytesPerGiB), minimumCores: windowsMinimumCores,
+                     otherVMsMemoryGiB: otherVMsMemoryGiB, freeDiskBytes: freeDiskBytes, downloadBytes: downloadBytes,
+                     sizes: windowsSizes, headroomGiB: windowsHeadroomGiB, comfortableGiB: windowsComfortableGiB)
     }
 
     /// The one disk rule for a new virtual Mac, shared by the app's New Virtual Mac form and the command line's
     /// `create` and `up`: disk space is the only limit on how many virtual Macs a Mac keeps.
-    public static func diskStatus(freeDiskBytes: Int64, downloadBytes: Int64) -> DiskStatus {
+    public static func diskStatus(freeDiskBytes: Int64, downloadBytes: Int64, minimum: Int = minimumHeadroomGiB,
+                                  comfortable: Int = comfortableHeadroomGiB) -> DiskStatus {
         let download = max(downloadBytes, 0)
-        let minimumFree = download + Int64(minimumHeadroomGiB) * bytesPerGiB
-        let comfortableFree = download + Int64(comfortableHeadroomGiB) * bytesPerGiB
+        let minimumFree = download + Int64(minimum) * bytesPerGiB
+        let comfortableFree = download + Int64(comfortable) * bytesPerGiB
         if freeDiskBytes < minimumFree { return .notEnoughDisk(missingBytes: minimumFree - freeDiskBytes) }
         if freeDiskBytes < comfortableFree { return .low(missingBytes: comfortableFree - freeDiskBytes) }
         return .ok
     }
 
     /// The command line's refusal when the disk can't hold another virtual Mac; nil when it can.
-    public static func diskRefusal(freeDiskBytes: Int64, downloadBytes: Int64) -> String? {
-        guard case .notEnoughDisk(let missing) = diskStatus(freeDiskBytes: freeDiskBytes, downloadBytes: downloadBytes) else { return nil }
-        return "Not enough disk space for another virtual Mac: \(gb(freeDiskBytes, roundUp: false)) GB free; free at least \(gb(missing, roundUp: true)) GB more."
+    public static func diskRefusal(freeDiskBytes: Int64, downloadBytes: Int64, minimum: Int = minimumHeadroomGiB) -> String? {
+        guard case .notEnoughDisk(let missing) = diskStatus(freeDiskBytes: freeDiskBytes, downloadBytes: downloadBytes, minimum: minimum) else { return nil }
+        return "Not enough disk space for another virtual machine: \(gb(freeDiskBytes, roundUp: false)) GB free; free at least \(gb(missing, roundUp: true)) GB more."
     }
 
     /// "4 GB memory, 2 cores, up to 64 GB disk. 52 GB free on this Mac."
@@ -141,12 +158,12 @@ public struct ResourcePlan: Equatable, Sendable {
 
     /// New Virtual Mac's space line (1.1.0, Home): "Needs about 33 GB free to start · 158 GB free on this Mac".
     public var spaceLine: String {
-        let needed = downloadBytes + Int64(Self.minimumHeadroomGiB) * Self.bytesPerGiB
+        let needed = neededBytes
         return "Needs about \(Self.gb(needed, roundUp: true)) GB free to start · \(Self.gb(freeDiskBytes, roundUp: false)) GB free on this Mac"
     }
 
     /// What it takes to start: the download (if any) and the room macOS needs to install and run.
-    public var neededBytes: Int64 { downloadBytes + Int64(Self.minimumHeadroomGiB) * Self.bytesPerGiB }
+    public var neededBytes: Int64 { downloadBytes + Int64(headroomGiB) * Self.bytesPerGiB }
 
     /// New Virtual Mac's disk line since the 1.1.0 redesign: "Needs 35 GB · 158 GB available".
     public var needLine: String {
@@ -171,7 +188,7 @@ public struct ResourcePlan: Equatable, Sendable {
         case .ok: return nil
         case .tight: return "Memory is tight: it gets \(memoryGiB) GB so this Mac keeps enough."
         case .overBudget: return "Memory is tight: with two running, this Mac may slow down."
-        case .notEnoughMemory: return "This Mac has too little memory for this macOS."
+        case .notEnoughMemory: return "This Mac has too little memory for it."
         }
     }
 
@@ -189,9 +206,9 @@ public struct ResourcePlan: Equatable, Sendable {
         var notes: [String] = []
         switch memory {
         case .ok: break
-        case .tight: notes.append("Memory is tight: this virtual Mac gets \(memoryGiB) GB so your Mac keeps enough for itself and the other virtual Macs.")
-        case .overBudget: notes.append("Memory is tight: this virtual Mac gets the \(memoryGiB) GB this macOS needs. With two running, your Mac may slow down; shut one down when you don't need it.")
-        case .notEnoughMemory: notes.append("Not enough memory: this Mac has too little memory for the \(memoryGiB) GB this macOS needs.")
+        case .tight: notes.append("Memory is tight: this one gets \(memoryGiB) GB so your Mac keeps enough for itself and the other virtual machines.")
+        case .overBudget: notes.append("Memory is tight: this one gets the \(memoryGiB) GB it needs. With two running, your Mac may slow down; shut one down when you don't need it.")
+        case .notEnoughMemory: notes.append("Not enough memory: this Mac has too little memory for the \(memoryGiB) GB it needs.")
         }
         switch disk {
         case .ok: break

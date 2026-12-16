@@ -1,34 +1,41 @@
-Sparehost __VERSION__: your virtual Macs on Home, and each one running in its own tab.
+Sparehost __VERSION__: your virtual machines on Home, macOS or Windows 11, and each one running in its own tab.
 
 Install
 1. Drag Sparehost onto Applications.
 2. Open Sparehost from Applications.
    If macOS says it can't check Sparehost: open System Settings, then Privacy & Security, scroll down and click
    Open Anyway. You do this once per Mac. (Sparehost is signed on the Mac that built it, not by Apple.)
-3. Sparehost opens on Home. Click New Virtual Mac, pick the macOS you want (Apple's newest is at the top) and
+3. Sparehost opens on Home. Click New Virtual Machine, pick the macOS you want (Apple's newest is at the top) and
    click Create. Sparehost downloads it from Apple (several GB) and installs it; its card shows how far it has got.
    Then it starts in a tab: finish macOS's own setup inside it and sign in.
 
 Needs: a Mac with Apple silicon (M1 or later), macOS 14 or later, room for the download, and a virtual disk
 that can grow to 64 GB.
 
-Virtual Macs
-- Home (the house button, or Window > Home) shows every virtual Mac as a card: its last screen, its macOS, the
+Virtual machines
+- Home (the house button, or Window > Home) shows every one as a card: its last screen, its system, the
   space it takes and whether it runs. Sort them by last used, name or size. Keep as many as your disk holds; New
-  Virtual Mac (the + on Home, or File > New Virtual Mac...) says when there isn't room. Pick any macOS from 12 Monterey to
+  Virtual Machine (the + on Home, or File > New Virtual Machine...) says when there isn't room. Pick any macOS from 12 Monterey to
   the newest your Mac runs; Sparehost sizes its memory, cores and disk for that macOS.
 - Double-click a card to open it in a tab; Start (on the card, or Space) runs it and keeps you on Home. Arrow keys
   pick a card, Return opens it. Apple lets a Mac run two virtual Macs at a time, and setting one up
   counts: start a third and Sparehost asks which one to shut down, then starts it by itself.
-- Right-click a card, click its ..., or use the Virtual Mac menu to start or shut it down, rename it, change its settings, show it in Finder or move it to the
+- Right-click a card, click its ..., or use the Virtual Machine menu to start or shut it down, rename it, change its settings, show it in Finder or move it to the
   Trash (its space comes back when you empty the Trash).
 - Each running virtual Mac has its own tab, named after it. Drag a tab down out of the title bar to see two side by
   side; Window > Merge All Windows puts them back together.
 - Closing a tab shuts that virtual Mac down. Once it is off (also when you shut macOS down inside it), its tab
   closes and you are back on Home. Quit Sparehost shuts them all down; they start again next time.
 
-Settings (Sparehost > Settings...): one window, with General (Sparehost's own) and every virtual Mac in the list
-at the left. Right-click a card > Settings..., or Virtual Mac > Settings for ..., opens it at that virtual Mac.
+Settings (Sparehost > Settings...): one window, with General (Sparehost's own) and every virtual machine in the list
+at the left. Right-click a card > Settings..., or Virtual Machine > Settings for ..., opens it at that one.
+
+Windows 11 (1.2.0): in New Virtual Machine, click Windows 11, then Continue. Microsoft's own download page opens inside
+Sparehost: choose Windows 11, your language, and click their Download button. Sparehost downloads it (about 8.5 GB),
+checks it and installs it with no window; the card shows how far it has got. Or choose a Windows 11 disc (.iso, for
+Arm64) you already have. You need your own Windows licence. A Windows machine doesn't count toward Apple's two. In its
+window, the Command key is the Windows key, and shortcuts use Control. It has sound; the shared clipboard, the
+microphone, the camera and a screen that follows the window's size aren't there yet.
 
 macOS installers: the macOS download is only needed to install, so Sparehost deletes it afterwards. To keep it,
 tick "Keep the installer after setup" when you set up a virtual Mac; the next one with the same macOS then skips
@@ -63,5 +70,6 @@ Sparehost > Settings > General > Updates turns either off; Sparehost > Check for
 For Terminal, scripts and AI agents: Sparehost adds the sparehost command
 (in ~/.local/bin) by itself. Settings > General can remove it.
 
-Made from terminal-mac 0.2.0 by Govijr (MIT licence); updates by Sparkle (MIT licence). Both licences are inside
+Made from terminal-mac 0.2.0 by Govijr (MIT licence); updates by Sparkle (MIT licence); Windows machines run on QEMU
+(GPL 2; its source is with each release on GitHub). The licences are inside
 the app (Contents/Resources/Licenses). Source: github.com/badsoorat/sparehost

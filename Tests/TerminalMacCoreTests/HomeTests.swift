@@ -32,12 +32,12 @@ final class HomeTests: XCTestCase {
 
     func testSummaryLine() {
         XCTAssertEqual(HomeSummary.line(count: 8, usedBytes: 152_000_000_000, freeBytes: 149_400_000_000),
-                       "8 virtual Macs · 152 GB · 149 GB free on this Mac")
+                       "8 virtual machines · 152 GB · 149 GB free on this Mac")
         XCTAssertEqual(HomeSummary.line(count: 1, usedBytes: 22_000_000_000, freeBytes: 90_000_000_000),
-                       "1 virtual Mac · 22 GB · 90 GB free on this Mac")
+                       "1 virtual machine · 22 GB · 90 GB free on this Mac")
         XCTAssertEqual(HomeSummary.line(count: 0, usedBytes: 0, freeBytes: 90_000_000_000), "90 GB free on this Mac")
         XCTAssertEqual(HomeSummary.line(count: 15, usedBytes: 282_000_000_000, freeBytes: 158_000_000_000, running: 2),
-                       "15 virtual Macs · 282 GB · 2 of 2 running · 158 GB free on this Mac")
+                       "15 virtual machines · 282 GB · 2 running · 158 GB free on this Mac")
         XCTAssertEqual(HomeSummary.gb(400_000_000), "0.4 GB")
         XCTAssertEqual(HomeSummary.gb(5_200_000), "5 MB")
         XCTAssertEqual(HomeSummary.gb(20_000), "1 MB")

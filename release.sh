@@ -1,7 +1,8 @@
 #!/bin/bash
 # Makes a Sparehost release in two steps, so the notes can be read before anything is public.
 #   ./release.sh 1.0.1             prepare: tests, build, DMG, the update (a ZIP signed with the update key) and
-#                                  appcast.xml (the version list the app reads), all in dist.noindex/release-1.0.1/.
+#                                  appcast.xml (the version list the app reads), and QEMU's exact source (its licence,
+#                                  the GPL, asks for it), all in dist.noindex/release-1.0.1/.
 #                                  Nothing leaves this Mac.
 #   ./release.sh 1.0.1 --publish   publish what was prepared: tag v1.0.1, push, and a GitHub release with the files.
 # Needs: release-notes/1.0.1.md (short lines starting "- "), the "Sparehost Code Signing" certificate
@@ -27,7 +28,7 @@ NOTES="$HERE/release-notes/$VERSION.md"
 [ -f "$HERE/release-notes/$VERSION-short.md" ] || { echo "Write the short list too: release-notes/$VERSION-short.md (a few lines starting \"- \", shown in the app after the update)." >&2; exit 1; }
 
 if [ "$MODE" = --publish ]; then
-  for f in "Sparehost-$VERSION.dmg" "Sparehost-$VERSION.dmg.sha256" "Sparehost-$VERSION.zip" appcast.xml; do
+  for f in "Sparehost-$VERSION.dmg" "Sparehost-$VERSION.dmg.sha256" "Sparehost-$VERSION.zip" "Sparehost-$VERSION-qemu-source.tar" appcast.xml; do
     [ -f "$OUT/$f" ] || { echo "$OUT/$f is missing: run ./release.sh $VERSION first." >&2; exit 1; }
   done
   [ -z "$(git status --porcelain)" ] || { echo "There are uncommitted changes: commit them, then prepare and publish again." >&2; exit 1; }
@@ -38,7 +39,7 @@ if [ "$MODE" = --publish ]; then
   # the tag never goes up when main has moved on (then: merge it, prepare again).
   git push --atomic origin HEAD:main "v$VERSION"
   gh release create "v$VERSION" --repo "$GITHUB_REPO" --title "Sparehost $VERSION" --notes-file "$NOTES" \
-    "$OUT/Sparehost-$VERSION.dmg" "$OUT/Sparehost-$VERSION.dmg.sha256" "$OUT/Sparehost-$VERSION.zip" "$OUT/appcast.xml"
+    "$OUT/Sparehost-$VERSION.dmg" "$OUT/Sparehost-$VERSION.dmg.sha256" "$OUT/Sparehost-$VERSION.zip" "$OUT/Sparehost-$VERSION-qemu-source.tar" "$OUT/appcast.xml"
   echo "Published: https://github.com/$GITHUB_REPO/releases/tag/v$VERSION"
   exit 0
 fi
@@ -53,6 +54,12 @@ VERSION="$VERSION" SIGN_IDENTITY="Sparehost Code Signing" ./package.sh
 APP="$HERE/dist.noindex/Sparehost.app"
 BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Contents/Info.plist")
 mv "dist.noindex/Sparehost-$VERSION.dmg" "dist.noindex/Sparehost-$VERSION.dmg.sha256" "$OUT/"
+
+# QEMU's source goes out with every app that carries QEMU: no source, no release.
+[ -x "$APP/Contents/Helpers/qemu/bin/qemu-system-aarch64" ] || { echo "The app has no Windows engine (QEMU) in it: see build.sh, step 4b." >&2; exit 1; }
+QEMU_SOURCE="$(dirname "$(bash qemu/build-qemu.sh)")/source.tar"
+[ -s "$QEMU_SOURCE" ] || { echo "QEMU's source archive is missing ($QEMU_SOURCE): run qemu/build-qemu.sh." >&2; exit 1; }
+cp "$QEMU_SOURCE" "$OUT/Sparehost-$VERSION-qemu-source.tar"
 
 # 2. The update: the app in a ZIP, signed with the update key (its public half is SUPublicEDKey inside the app).
 ZIP="$OUT/Sparehost-$VERSION.zip"

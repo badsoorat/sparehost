@@ -38,6 +38,7 @@ enum SettingsApply {
     /// the updater, the Settings window).
     static func apply(_ setting: SettingInfo, machine: String?, value: String, store: Store) throws {
         let on = value == "on"
+        if let machine, !SettingsCatalog.onWindows.contains(setting.name), (try? store.load(machine))?.isWindows == true { throw Failure(SettingsCatalog.macOnly(setting.name)) }
         switch setting.kind {
         case .pref("camera", _):
             // The same as Set Up Camera (or Turn On) and Turn Off in its settings; live while it runs here.
@@ -97,9 +98,10 @@ extension CLI {
             }
             let machines = ((try? FileManager.default.contentsOfDirectory(atPath: store.root.appendingPathComponent("machines").path)) ?? [])
                 .filter { (try? store.load($0)) != nil }.sorted()
-            out["virtual-macs"] = machines.joined(separator: ", ")
+            out["virtual-machines"] = machines.joined(separator: ", ")
+            out["virtual-macs"] = out["virtual-machines"]   // its name until 1.2.0, for scripts that read it
             out["version"] = appBundle.object(forInfoDictionaryKey: "SparehostVersion") as? String ?? "dev"
-            out["hint"] = "sparehost settings NAME lists a virtual Mac's; sparehost set SETTING on|off changes one; sparehost installers lists kept macOS installers."
+            out["hint"] = "sparehost settings NAME lists a virtual machine's; sparehost set SETTING on|off changes one; sparehost installers lists kept installers."
             try printJSON(out); return
         }
         try validateName(name)
@@ -111,9 +113,11 @@ extension CLI {
         out["memory"] = "\(machine.memoryGiB) GB"
         out["cores"] = String(machine.cpu)
         out["disk"] = "up to \(machine.diskGiB) GB"
-        for setting in SettingsCatalog.all where setting.scope == .machine && setting.kind != .guest && setting.kind != .live {
+        out["os"] = machine.guest.rawValue
+        for setting in SettingsCatalog.machine(machine.guest) where setting.kind != .guest && setting.kind != .live {
             out[setting.name] = SettingsApply.current(setting, machine: name, store: store)
         }
+        if machine.isWindows { try printJSON(out); return }
         let guestNames = GuestSwitches.Name.allCases.map(\.rawValue)
         out["mute"] = "off"   // every start begins with the microphone on
         out["share-camera"] = "off"   // and with this Mac's camera not shared
@@ -142,7 +146,7 @@ extension CLI {
     func setCommand(_ input: [String]) async throws {
         let args = try Arguments(input)
         let (machine, setting, value) = try SettingsCatalog.parseSet(args.positionals)
-        if let machine { _ = try store.load(machine) }
+        if let machine, try store.load(machine).isWindows, !SettingsCatalog.onWindows.contains(setting.name) { throw Failure(SettingsCatalog.macOnly(setting.name)) }
         if setting.kind == .live, let machine {
             // Mute microphone, Share camera: the process running the virtual Mac does it (the microphone through
             // Sparehost Companion inside).

@@ -30,7 +30,7 @@ final class TabStrip: NSScrollView {
         if #available(macOS 26.0, *) { control.controlSize = .extraLarge } else { control.controlSize = .large }
         control.target = target
         control.action = action
-        control.setAccessibilityLabel("Virtual Macs")
+        control.setAccessibilityLabel("Virtual Machines")
         holder.addSubview(control)
         documentView = holder
         drawsBackground = false

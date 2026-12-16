@@ -261,6 +261,8 @@ final class MachineSettingsModel: ObservableObject {
     @Published var title = ""
     @Published var version: String?
     @Published var isOn = false
+    /// A Windows machine has only Sound and its sizes.
+    @Published var isWindows = false
     @Published var syncClipboard = false
     /// 1.1.4: this Mac's speakers and microphone, read when it starts.
     @Published var sound = true
@@ -291,17 +293,18 @@ final class MachineSettingsModel: ObservableObject {
         guard let machine = library.machine(name) else { return }
         title = machine.title
         version = machine.versionTitle
-        isOn = library.runtimes[name] != nil
+        isWindows = machine.isWindows
+        isOn = library.running(name) != nil
         syncClipboard = SparehostPrefs.bool(vm: name, "syncClipboard", default: false)
         sound = SparehostPrefs.bool(vm: name, "sound", default: true)
         microphone = SparehostPrefs.bool(vm: name, "microphone", default: true)
         microphoneRefused = MicrophoneAccess.state == .refused
-        reloadCamera()
+        if !isWindows { reloadCamera() }
         sharp = machine.displayScale == 2
         memory = "\(machine.memoryGiB) GB"
         cores = "\(machine.cpu)"
         disk = "Up to \(machine.diskGiB) GB"
-        if working == nil { checkGuest() }
+        if working == nil, !isWindows { checkGuest() }
     }
 
     func setSyncClipboard(_ on: Bool) {
@@ -329,6 +332,7 @@ final class MachineSettingsModel: ObservableObject {
 
     /// Only the camera's row: the download moves it several times a second.
     func reloadCamera() {
+        guard !isWindows else { return }
         let now = CameraSetup.view(name)
         if now != camera { camera = now }
         let blocked = CameraSetup.wanted(name) && CameraAccess.state == .refused && !CameraAccess.testPattern
@@ -508,6 +512,36 @@ final class MachineSettingsModel: ObservableObject {
 struct MachinePane: View {
     @ObservedObject var model: MachineSettingsModel
     var body: some View {
+        if model.isWindows { windows } else { mac }
+    }
+
+    /// A Windows machine's: Sound and its sizes.
+    private var windows: some View {
+        Form {
+            Section {
+                Toggle(isOn: Binding(get: { model.sound }, set: { model.setSound($0) })) {
+                    Text("Sound")
+                    Text("Plays through this Mac's speakers. " + model.soundNote)
+                }
+            }
+            sizes
+        }
+        .formStyle(.grouped)
+        .toggleStyle(.switch)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private var sizes: some View {
+        Section {
+            LabeledContent("Memory", value: model.memory)
+            LabeledContent("Cores", value: model.cores)
+            LabeledContent("Disk", value: model.disk)
+        } footer: {
+            Text("Sparehost sized these for \(model.version ?? "its macOS") when it was made.").foregroundStyle(.secondary)
+        }
+    }
+
+    private var mac: some View {
         Form {
             Section {
                 Toggle(isOn: Binding(get: { model.syncClipboard }, set: { model.setSyncClipboard($0) })) {
@@ -557,13 +591,7 @@ struct MachinePane: View {
                 }
                 .disabled(model.isOn)
             }
-            Section {
-                LabeledContent("Memory", value: model.memory)
-                LabeledContent("Cores", value: model.cores)
-                LabeledContent("Disk", value: model.disk)
-            } footer: {
-                Text("Sparehost sized these for \(model.version ?? "its macOS") when it was made.").foregroundStyle(.secondary)
-            }
+            sizes
         }
         .formStyle(.grouped)
         .toggleStyle(.switch)
@@ -603,8 +631,8 @@ final class GeneralSettingsModel: ObservableObject {
 
     static func detail(_ status: SparehostCommand.Status) -> String {
         switch status {
-        case .installed: return "sparehost is ready in ~/.local/bin. Scripts and AI agents use it to drive your virtual Macs."
-        case .notInstalled: return "sparehost isn't installed. Scripts and AI agents use it to drive your virtual Macs."
+        case .installed: return "sparehost is ready in ~/.local/bin. Scripts and AI agents use it to drive your virtual machines."
+        case .notInstalled: return "sparehost isn't installed. Scripts and AI agents use it to drive your virtual machines."
         case .otherCopy: return "sparehost runs another copy of Sparehost."
         case .someoneElses: return "~/.local/bin/sparehost is a different file, so Sparehost leaves it alone."
         case .notFromHere: return "Move Sparehost to Applications to add sparehost: this copy runs from a disk image or Downloads."
@@ -646,16 +674,16 @@ final class GeneralSettingsModel: ObservableObject {
 
     var installersFooter: String {
         if installers.isEmpty {
-            return "None kept. Sparehost deletes a macOS installer once macOS is installed, unless you choose to keep it when you set up a virtual Mac."
+            return "None kept. Sparehost deletes an installer once it has installed, unless you choose to keep it when you make a virtual machine."
         }
         let total = ByteCountFormatter.string(fromByteCount: installers.reduce(0) { $0 + $1.bytes }, countStyle: .file)
-        return "They use \(total). A kept installer skips the download when you make another virtual Mac with that macOS; deleted ones download again from Apple when needed."
-            + (settingUp ? " Delete is off while a virtual Mac is being set up." : "")
+        return "They use \(total). A kept installer skips the download when you make another one; deleted ones download again when needed."
+            + (settingUp ? " Delete is off while a virtual machine is being set up." : "")
     }
 
     static func detail(_ item: InstallerCache.Item) -> String {
         let size = ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file)
-        return item.complete ? "Build \(item.build) · \(size)" : "Partly downloaded · \(size) so far"
+        return item.complete ? (item.isWindows ? "\(item.build) · \(size)" : "Build \(item.build) · \(size)") : "Partly downloaded · \(size) so far"
     }
 
     func showInFinder(_ item: InstallerCache.Item) {
@@ -669,7 +697,7 @@ final class GeneralSettingsModel: ObservableObject {
         alert.alertStyle = .warning
         alert.messageText = item.complete ? "Delete the \(item.title) installer?" : "Delete the partly downloaded \(item.title) installer?"
         alert.informativeText = "This frees \(ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file)) now; it doesn't go to the Trash. "
-            + (item.complete ? "If you need it again, Sparehost downloads it from Apple." : "A setup that was stopped will start its download again.")
+            + (item.complete ? "If you need it again, it downloads from \(item.isWindows ? "Microsoft" : "Apple")." : "A setup that was stopped will start its download again.")
         let delete = alert.addButton(withTitle: "Delete")
         delete.hasDestructiveAction = true
         alert.addButton(withTitle: "Cancel")
@@ -698,7 +726,7 @@ struct GeneralPane: View {
                 }
                 Toggle(isOn: Binding(get: { model.askBeforeShutDown }, set: { model.setAsk($0) })) {
                     Text("Ask before closing a tab")
-                    Text("Closing a tab shuts its virtual Mac down.")
+                    Text("Closing a tab shuts its virtual machine down.")
                 }
                 if let status = model.command {
                     LabeledContent {
@@ -820,7 +848,7 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             List(selection: Binding<SettingsPlace?>(get: { model.place }, set: { if let place = $0 { model.place = place } })) {
                 Label("General", systemImage: "gearshape").tag(SettingsPlace.general)
-                Section("Virtual Macs") {
+                Section("Virtual Machines") {
                     ForEach(model.rows) { row in
                         HStack(spacing: 8) {
                             Label(row.title, systemImage: "macwindow").lineLimit(1)

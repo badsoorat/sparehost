@@ -24,7 +24,8 @@ final class HomeModel: ObservableObject {
         let failed: String?
         /// Started or made while two were running: it goes as soon as a place is free.
         var waiting = false
-        /// Its macOS's major version (26), for the face an Off card shows.
+        /// Its system's name and major version ("macOS", 26), for the face an Off card shows.
+        var system = "macOS"
         var major: Int? = nil
         var isRunning: Bool { state.isOn }
         var isOff: Bool { state == .stopped }
@@ -81,7 +82,7 @@ final class HomeModel: ObservableObject {
                         size: HomeSummary.gb(used[name] ?? 0), thumbnail: thumbnail, thumbnailStamp: stamp,
                         progress: failed == nil ? job?.progress.percent.map { $0 / 100 } : nil,
                         progressNote: failed == nil ? job.map { [$0.progress.status, $0.progress.amount].compactMap { $0 }.joined(separator: " · ") } : nil,
-                        failed: failed, waiting: library.isWaiting(name),
+                        failed: failed, waiting: library.isWaiting(name), system: machine.isWindows ? "Windows" : "macOS",
                         major: machine.osVersion.flatMap { Int($0.split(separator: ".").first ?? "") })
         }
         let running = cards.filter { $0.state.isOn || ($0.state == .installing && $0.failed == nil) }.count
@@ -150,11 +151,10 @@ final class HomeModel: ObservableObject {
 
     // MARK: Sheets over Home
 
-    /// The New Virtual Mac form, as a sheet over Home.
-    func newVirtualMac() {
+    /// The New Virtual Machine form, as a sheet over Home.
+    func newVirtualMachine() {
         guard let window = owner?.window, window.attachedSheet == nil else { owner?.window?.attachedSheet?.makeKey(); return }
         let model = NewMachineModel()
-        model.heading = "New Virtual Mac"
         let sheet = NSWindow(contentViewController: NSHostingController(rootView: NewMachineView(model: model)))
         model.window = sheet
         model.onCancel = { [weak self] in self?.end(sheet) }
@@ -164,8 +164,27 @@ final class HomeModel: ObservableObject {
             selection = job.name
             library.install(job)   // with two places taken, it asks which one to shut down first
         }
+        model.onWindowsPage = { [weak self] use in
+            guard let self else { return }
+            end(sheet)
+            getWindows(use)
+        }
         present(sheet, on: window)
         Task { @MainActor in await model.load() }
+    }
+
+    /// Microsoft's own download page in a sheet over Home; `use` gets the link the person made there.
+    func getWindows(_ use: @escaping (WindowsLink) -> Void) {
+        guard let window = owner?.window else { return }
+        if let existing = window.attachedSheet { window.endSheet(existing) }
+        var sheet: NSWindow!
+        let page = WindowsPage()
+        page.onLink = { [weak self] link in self?.end(sheet); use(link) }
+        sheet = NSWindow(contentViewController: NSHostingController(rootView: WindowsPageView(page: page, cancel: { [weak self] in self?.end(sheet) })))
+        if let view = sheet.contentView { sheet.setContentSize(view.fittingSize) }
+        sheet.preventsApplicationTerminationWhenModal = false   // Quit works with it open: nothing here can be lost
+        present(sheet, on: window)
+        page.load()
     }
 
     /// A virtual Mac's own settings: the Settings window, on it (1.1.6; a sheet here from 1.1.0 to 1.1.5).
@@ -176,11 +195,12 @@ final class HomeModel: ObservableObject {
     func askToFree(starting title: String, name: String? = nil, job: InstallJob? = nil, show: Bool = true) {
         guard let window = owner?.window, let waiter = name ?? job?.name else { return }
         if let existing = window.attachedSheet { window.endSheet(existing) }
-        let on = library.machines.map(\.name).filter { library.state($0).isOn }
+        // Windows machines don't count toward Apple's two, so shutting one down frees nothing.
+        let on = library.machines.filter { !$0.isWindows }.map(\.name).filter { library.state($0).isOn }
         let running = on.filter { library.state($0) != .stopping }
         // Places held by something that will end by itself: a setup, or a virtual Mac already shutting down.
         let busy = on.filter { library.state($0) == .stopping }.map { FreeAPlaceView.Busy(title: library.title($0), detail: "Shutting down…") }
-            + library.installs.values.filter(\.isRunning).map { FreeAPlaceView.Busy(title: $0.title, detail: "Setting up") }
+            + library.installs.values.filter { $0.isRunning && !$0.isWindows }.map { FreeAPlaceView.Busy(title: $0.title, detail: "Setting up") }
         func wait() { if let name { library.startWhenFree(name, show: show) } else if let job { library.installWhenFree(job) } }
         // Nothing to pick: it waits from now and goes when one of them is done.
         if running.isEmpty { wait() }
@@ -273,7 +293,7 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(alignment: .lastTextBaseline, spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Virtual Macs").font(.title2.weight(.semibold))
+                        Text("Virtual Machines").font(.title2.weight(.semibold))
                         Text(model.summary).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                     }
                     Spacer()
@@ -335,7 +355,7 @@ struct HomeView: View {
     private var grid: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.minimum, maximum: 330), spacing: Self.spacing, alignment: .top)],
                   alignment: .leading, spacing: 26) {
-            NewCard { model.newVirtualMac() }
+            NewCard { model.newVirtualMachine() }
             ForEach(model.cards) { card in
                 HomeCard(card: card, status: model.statusLine(card), selected: model.selection == card.id, model: model)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
@@ -498,7 +518,7 @@ struct CardThumbnail: View {
             .overlay {
                 ZStack {
                     if card.isOff {
-                        OffFace(picture: soft, major: card.major).transition(.opacity)
+                        OffFace(picture: soft, system: card.system, major: card.major).transition(.opacity)
                     } else if let image {
                         Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).id(card.thumbnailStamp).transition(.opacity)
                     } else {
@@ -600,15 +620,15 @@ struct NewCard: View {
                     VStack(spacing: 8) {
                         Image(systemName: "plus").font(.system(size: 22, weight: .regular))
                             .foregroundStyle(hover ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
-                        Text("New Virtual Mac").font(.headline).foregroundStyle(.primary.opacity(0.8))
+                        Text("New Virtual Machine").font(.headline).foregroundStyle(.primary.opacity(0.8))
                     }
                 }
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
         .onHover { on in withAnimation(HomeMotion.hover) { hover = on } }
-        .help("Make a new virtual Mac")
-        .accessibilityLabel("New Virtual Mac")
+        .help("Make a new virtual machine")
+        .accessibilityLabel("New Virtual Machine")
     }
 }
 
@@ -668,6 +688,7 @@ enum ThumbnailCache {
 /// A virtual Mac that never showed a screen gets our own dark-blue fill under the same words.
 struct OffFace: View {
     let picture: NSImage?
+    var system = "macOS"
     let major: Int?
     static let fill = LinearGradient(colors: [Color(red: 0.16, green: 0.22, blue: 0.36), Color(red: 0.10, green: 0.12, blue: 0.20)],
                                      startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -684,7 +705,7 @@ struct OffFace: View {
                     Self.fill
                 }
                 VStack(spacing: 0) {
-                    Text(verbatim: "macOS").font(.system(size: max(10, width * 0.05), weight: .medium)).foregroundStyle(.white.opacity(0.8))
+                    Text(verbatim: system).font(.system(size: max(10, width * 0.05), weight: .medium)).foregroundStyle(.white.opacity(0.8))
                     if let major {
                         Text(verbatim: "\(major)").font(.system(size: max(28, width * 0.18), weight: .thin)).foregroundStyle(.white)
                     }

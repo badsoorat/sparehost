@@ -24,6 +24,21 @@ When you set up the camera of a virtual Mac, Sparehost downloads [OBS Studio](ht
 and installs it, unchanged, inside that virtual Mac for its virtual camera. OBS is under the GPL, version 2 or later.
 It isn't in this repo or in the app. Sparehost is not made by, or affiliated with, the OBS Project.
 
+## QEMU
+
+Windows machines run on [QEMU](https://www.qemu.org) 11.1.4, under the GNU General Public License, version 2. It is a separate
+program inside the app (`Contents/Helpers/qemu`), built from its own source by `qemu/build-qemu.sh` with one small
+change (`qemu/keyboard-queue.patch`: a longer keyboard queue), and with the libraries it uses (GLib, pixman and others, under the LGPL and other licences) and the UEFI firmware it comes with (EDK II,
+BSD licence). The licences are in the app, in `Contents/Resources/Licenses`. **The exact source** of all of it is in every
+Sparehost release as `Sparehost-VERSION-qemu-source.tar`. Sparehost's own code stays under the MIT licence.
+
+## Windows
+
+Sparehost contains nothing of Windows. You download it from Microsoft's own page, under Microsoft's terms and with your own
+licence. Sparehost checks the file against the checksums on that page. The two drivers it adds inside Windows
+(NetKVM for the network, viogpudo for the screen) come from the
+[virtio-win](https://github.com/virtio-win/kvm-guest-drivers-windows) project, under its BSD licence, signed by its makers.
+
 ## macOS downloads
 
 Sparehost lists macOS versions using [ipsw.me](https://ipsw.me)'s public list (names, sizes and checksums) and
@@ -31,4 +46,5 @@ downloads each installer only from Apple's own servers, checking it against that
 
 ## Trademarks
 
-Mac and macOS are trademarks of Apple Inc. Sparehost is not made by, or affiliated with, Apple.
+Mac and macOS are trademarks of Apple Inc.; Windows is a trademark of the Microsoft group of companies. Sparehost is not
+made by, or affiliated with, Apple or Microsoft.

@@ -39,6 +39,9 @@ enum GuestActions {
         }
     }
 
+    /// How long to wait for `text` to be typed: Windows takes about 25 characters a second.
+    static func typingTime(_ text: String) -> Double { max(30, 10 + Double(text.count) / 20) }
+
     /// Errors that mean "ask the guest helper instead": an older Sparehost runs this virtual Mac, the private calls
     /// changed, or the text has characters a US keyboard can't type.
     static func fallsBack(_ error: Error) -> Bool {
@@ -132,12 +135,12 @@ enum GuestDrive {
         return (modifiers, UInt16(key))
     }
 
-    private static func notches(_ pixels: Int) -> Int {
+    static func notches(_ pixels: Int) -> Int {
         guard pixels != 0 else { return 0 }
         return pixels.signum() * max(1, Int((Double(abs(pixels)) / 40).rounded()))
     }
 
-    private static func resize(_ image: CGImage, to size: CGSize) -> CGImage? {
+    static func resize(_ image: CGImage, to size: CGSize) -> CGImage? {
         guard let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.interpolationQuality = .high
@@ -145,7 +148,7 @@ enum GuestDrive {
         return context.makeImage()
     }
 
-    private static func pngData(_ image: CGImage) -> Data? {
+    static func pngData(_ image: CGImage) -> Data? {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(destination, image, nil)
