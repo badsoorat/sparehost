@@ -134,6 +134,8 @@ final class WindowsTests: XCTestCase {
             let script = String(decoding: files.first { $0.path == "sparehost/install.cmd" }!.data, as: UTF8.self)
             XCTAssertTrue(script.contains("/Index:6 "))
             XCTAssertTrue(script.contains("\r\n") && !script.contains("\r\r"))
+            let ready = String(decoding: files.first { $0.path == "sparehost/ready.cmd" }!.data, as: UTF8.self)
+            XCTAssertTrue(ready.contains("reg add %AU% /v AUOptions /t REG_DWORD /d 3 /f\r\n") && ready.contains("HKLM\\SOFTWARE\\Policies"))
             let answers = String(decoding: files.first { $0.path == "sparehost/unattend.xml" }!.data, as: UTF8.self)
             XCTAssertEqual(answers.contains("<AutoLogon>"), account != nil)
             XCTAssertEqual(WindowsSetup.note(in: try FATImage.make(files, label: WindowsSetup.diskLabel)), .none)

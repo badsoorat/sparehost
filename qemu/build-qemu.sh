@@ -154,7 +154,8 @@ The source of the QEMU inside Sparehost (Contents/Helpers/qemu), exactly as it w
 build-qemu.sh, here, is the script that built it. QEMU is under the GNU GPL, version 2. One thing in it was
 changed, on 2026-12-17: keyboard-queue.patch, here, makes the virtual keyboard's queue longer.
 TXT
-tar -cf "$VENDOR/source.tar" -C "$B/source" "${S##*/}"
+# No owner in it: tar writes the user name of the Mac it runs on, and this file is public.
+tar --uid 0 --gid 0 --uname "" --gname "" -cf "$VENDOR/source.tar" -C "$B/source" "${S##*/}"
 touch "$NEW/complete"
 mv "$NEW" "$OUT"
 say "QEMU is ready: $(du -sh "$OUT" | cut -f1 | tr -d ' '), its source $(du -sh "$VENDOR/source.tar" | cut -f1 | tr -d ' ')."

@@ -59,6 +59,7 @@ mv "dist.noindex/Sparehost-$VERSION.dmg" "dist.noindex/Sparehost-$VERSION.dmg.sh
 [ -x "$APP/Contents/Helpers/qemu/bin/qemu-system-aarch64" ] || { echo "The app has no Windows engine (QEMU) in it: see build.sh, step 4b." >&2; exit 1; }
 QEMU_SOURCE="$(dirname "$(bash qemu/build-qemu.sh)")/source.tar"
 [ -s "$QEMU_SOURCE" ] || { echo "QEMU's source archive is missing ($QEMU_SOURCE): run qemu/build-qemu.sh." >&2; exit 1; }
+if [ "$(tar -tvf "$QEMU_SOURCE" | awk '{print $3}' | grep -cx "$(id -un)")" != 0 ]; then echo "$QEMU_SOURCE names its owner, this Mac's user: pack it again (qemu/build-qemu.sh)." >&2; exit 1; fi
 cp "$QEMU_SOURCE" "$OUT/Sparehost-$VERSION-qemu-source.tar"
 
 # 2. The update: the app in a ZIP, signed with the update key (its public half is SUPublicEDKey inside the app).

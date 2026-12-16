@@ -193,13 +193,18 @@ public struct WindowsSetup: Equatable {
     }
 
     /// Runs once, as the new account first signs in. The screen and the machine stay awake (an agent may be using it), and
-    /// no hibernation file takes the Mac's disk space.
+    /// no hibernation file takes the Mac's disk space. Windows Update downloads by itself but installs only when asked, as in
+    /// a virtual Mac Sparehost sets up: by default Windows restarts itself in the night, in the middle of an agent's work.
     static let readyScript = """
     @echo off
     set N=SPAREHOST-
     powercfg /change monitor-timeout-ac 0
     powercfg /change standby-timeout-ac 0
     powercfg /hibernate off
+    set AU=HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate\\AU
+    reg add %AU% /v NoAutoUpdate /t REG_DWORD /d 0 /f
+    reg add %AU% /v AUOptions /t REG_DWORD /d 3 /f
+    reg add %AU% /v NoAutoRebootWithLoggedOnUsers /t REG_DWORD /d 1 /f
     echo %N%READY > %1\\sparehost\\ready.txt
     shutdown /s /t 10
 
