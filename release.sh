@@ -34,7 +34,9 @@ if [ "$MODE" = --publish ]; then
   [ "$(cat "$OUT/commit")" = "$(git rev-parse HEAD)" ] || { echo "The release was prepared from another commit: prepare it again." >&2; exit 1; }
   git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null && { echo "Tag v$VERSION already exists." >&2; exit 1; }
   git tag -a "v$VERSION" -m "Sparehost $VERSION"
-  git push origin HEAD "v$VERSION"
+  # To main by name: from a work branch a plain HEAD would publish that branch and leave main behind. All or nothing, so
+  # the tag never goes up when main has moved on (then: merge it, prepare again).
+  git push --atomic origin HEAD:main "v$VERSION"
   gh release create "v$VERSION" --repo "$GITHUB_REPO" --title "Sparehost $VERSION" --notes-file "$NOTES" \
     "$OUT/Sparehost-$VERSION.dmg" "$OUT/Sparehost-$VERSION.dmg.sha256" "$OUT/Sparehost-$VERSION.zip" "$OUT/appcast.xml"
   echo "Published: https://github.com/$GITHUB_REPO/releases/tag/v$VERSION"

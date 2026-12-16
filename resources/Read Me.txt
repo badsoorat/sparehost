@@ -27,8 +27,8 @@ Virtual Macs
 - Closing a tab shuts that virtual Mac down. Once it is off (also when you shut macOS down inside it), its tab
   closes and you are back on Home. Quit Sparehost shuts them all down; they start again next time.
 
-Settings (Sparehost > Settings...): Sparehost's own. A virtual Mac's own settings: right-click its card >
-Settings..., or Machine > Settings for ... in its tab.
+Settings (Sparehost > Settings...): one window, with General (Sparehost's own) and every virtual Mac in the list
+at the left. Right-click a card > Settings..., or Virtual Mac > Settings for ..., opens it at that virtual Mac.
 
 macOS installers: the macOS download is only needed to install, so Sparehost deletes it afterwards. To keep it,
 tick "Keep the installer after setup" when you set up a virtual Mac; the next one with the same macOS then skips
