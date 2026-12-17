@@ -117,7 +117,16 @@ extension CLI {
         for setting in SettingsCatalog.machine(machine.guest) where setting.kind != .guest && setting.kind != .live {
             out[setting.name] = SettingsApply.current(setting, machine: name, store: store)
         }
-        if machine.isWindows { try printJSON(out); return }
+        if machine.isWindows {
+            let state = running ? await GuestSwitches.state(try store.directory(name).appendingPathComponent("exchange")) : nil
+            let isIn = WindowsCompanionSetup.isIn(try store.directory(name))
+            for switchName in GuestSwitches.onWindows {
+                out[switchName.rawValue] = state.map { $0.isOn(switchName) ? "on" : "off" }
+                    ?? (running ? (isIn ? "unknown: Windows is still starting" : "unknown: Sparehost Companion isn't running in Windows yet (sparehost set adds it)") : "unknown: start it first (sparehost start \(name))")
+            }
+            if let state { out["has-password"] = String(state.hasPassword) }
+            try printJSON(out); return
+        }
         let guestNames = GuestSwitches.Name.allCases.map(\.rawValue)
         out["mute"] = "off"   // every start begins with the microphone on
         out["share-camera"] = "off"   // and with this Mac's camera not shared

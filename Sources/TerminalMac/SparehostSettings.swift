@@ -261,7 +261,7 @@ final class MachineSettingsModel: ObservableObject {
     @Published var title = ""
     @Published var version: String?
     @Published var isOn = false
-    /// A Windows machine has only Sound and its sizes.
+    /// A Windows machine has two of the inside switches, Sound and its sizes.
     @Published var isWindows = false
     @Published var syncClipboard = false
     /// 1.1.4: this Mac's speakers and microphone, read when it starts.
@@ -304,7 +304,7 @@ final class MachineSettingsModel: ObservableObject {
         memory = "\(machine.memoryGiB) GB"
         cores = "\(machine.cpu)"
         disk = "Up to \(machine.diskGiB) GB"
-        if working == nil, !isWindows { checkGuest() }
+        if working == nil { checkGuest() }
     }
 
     func setSyncClipboard(_ on: Bool) {
@@ -373,20 +373,24 @@ final class MachineSettingsModel: ObservableObject {
             guestNote = "Sparehost is setting up “\(title)”. When it's done it is passwordless and stays awake by itself; nothing to do here."
             return
         }
-        guard let runtime = library.runtimes[name] else {
+        guard let runtime = library.running(name) else {
             guestKnown = false
             guestNote = "Start “\(title)” to change these."
             return
         }
+        let exchange = runtime.directory.appendingPathComponent("exchange")
         Task { @MainActor in
-            if let state = await GuestSwitches.state(runtime.exchange) {
+            if let state = await GuestSwitches.state(exchange) {
                 guest = state
                 guestKnown = true
                 guestNote = ""
+            } else if isWindows {
+                guestKnown = false
+                guestNote = WindowsGuest(exchange)?.isIn == true ? "Windows is still starting." : "Sparehost can't see these in Windows yet. Turning one on first adds Sparehost Companion there (once, about a minute)."
             } else {
                 // Not running yet: say what turning one on will do, from what its screen shows (one look, no waiting).
                 guestKnown = false
-                switch await Companion.desktop(runtime.exchange.deletingLastPathComponent(), looks: 1) {
+                switch await Companion.desktop(runtime.directory, looks: 1) {
                 case .showing: guestNote = "Turning one on opens Sparehost Companion inside it first (once)."
                 case .notShowing: guestNote = "“\(title)” isn't at its desktop yet (locked, not logged in, or on Apple's setup screens). Get it there to change these."
                 case .unseen: guestNote = "Turning one on opens Sparehost Companion inside it first (once), while its window shows its desktop."
@@ -400,7 +404,7 @@ final class MachineSettingsModel: ObservableObject {
         if working == switchName, let text = outcome[switchName] { return text }
         if let text = outcome[switchName] { return text }
         // Why they can't change now is said once, under the group (1.1.0), not under every switch.
-        return (guestKnown && guest.isOn(switchName) ? "On. " : "") + GuestSwitches.detail(switchName, guestKnown ? guest : nil)
+        return (guestKnown && guest.isOn(switchName) ? "On. " : "") + GuestSwitches.detail(switchName, guestKnown ? guest : nil, windows: isWindows)
     }
 
     /// Keep it unlocked is only for a virtual Mac that has a password.
@@ -413,17 +417,17 @@ final class MachineSettingsModel: ObservableObject {
     /// Turns one of the three on or off. The work happens inside the virtual Mac, in Sparehost Companion; a password is
     /// asked only when it has one (and a new one when passwordless turns off).
     func set(_ switchName: GuestSwitches.Name, _ turnOn: Bool) {
-        guard let runtime = library.runtimes[name], working == nil else { return }
-        let exchange = runtime.exchange
+        guard let runtime = library.running(name), working == nil else { return }
+        let exchange = runtime.directory.appendingPathComponent("exchange")
         working = switchName
-        outcome[switchName] = "Checking the virtual Mac…"
+        outcome[switchName] = isWindows ? "Checking Windows…" : "Checking the virtual Mac…"
         Task { @MainActor in
             defer { working = nil }
             let state: GuestSwitches.State
             switch await GuestSwitches.ready(exchange, note: { self.outcome[switchName] = $0 }) {
             case .ready(let ready): state = ready
             case .notYet(let why): outcome[switchName] = Companion.notYet(why, title: title) ?? "Not changed."; return
-            case .failed(let why): outcome[switchName] = why + " Then try again."; return
+            case .failed(let why): outcome[switchName] = isWindows ? why : why + " Then try again."; return
             }
             guest = state; guestKnown = true
             do {
@@ -444,7 +448,7 @@ final class MachineSettingsModel: ObservableObject {
                     guard let typed = await askNewPassword() else { outcome[switchName] = nil; checkGuest(); return }
                     newPassword = typed
                 }
-                outcome[switchName] = "Changing it inside the virtual Mac…"
+                outcome[switchName] = isWindows ? "Changing it inside Windows…" : "Changing it inside the virtual Mac…"
                 let (after, steps) = try await GuestSwitches.change(switchName, on: turnOn, exchange: exchange, password: password, newPassword: newPassword)
                 guest = after
                 if after.passwordless || !after.hasPassword { kept.delete() }
@@ -463,7 +467,7 @@ final class MachineSettingsModel: ObservableObject {
         guard let window else { return nil }
         let alert = NSAlert()
         alert.messageText = "\(GuestSwitches.title(switchName)): “\(title)”"
-        alert.informativeText = "Type the virtual Mac's password. Sparehost uses it once to make the change and doesn't keep it."
+        alert.informativeText = "Type the \(isWindows ? "Windows" : "virtual Mac's") password. Sparehost uses it once to make the change and doesn't keep it."
         alert.addButton(withTitle: turnOn ? "Turn On" : "Turn Off")
         alert.addButton(withTitle: "Cancel")
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 22))
@@ -484,7 +488,7 @@ final class MachineSettingsModel: ObservableObject {
         while true {
             let alert = NSAlert()
             alert.messageText = "A new password for “\(title)”"
-            alert.informativeText = (problem.isEmpty ? "" : problem + "\n\n") + "Turning passwordless off gives the virtual Mac this password, its login keychain's too. Sparehost doesn't keep it."
+            alert.informativeText = (problem.isEmpty ? "" : problem + "\n\n") + (isWindows ? "Turning passwordless off gives Windows this password, and it asks for it when it starts." : "Turning passwordless off gives the virtual Mac this password, its login keychain's too.") + " Sparehost doesn't keep it."
             alert.addButton(withTitle: "Turn Off")
             alert.addButton(withTitle: "Cancel")
             let first = NSSecureTextField(frame: NSRect(x: 0, y: 30, width: 260, height: 22))
@@ -515,9 +519,14 @@ struct MachinePane: View {
         if model.isWindows { windows } else { mac }
     }
 
-    /// A Windows machine's: Sound and its sizes.
+    /// A Windows machine's: two of the inside switches, Sound and its sizes.
     private var windows: some View {
         Form {
+            Section {
+                inside(GuestSwitches.onWindows)
+            } footer: {
+                insideNote
+            }
             Section {
                 Toggle(isOn: Binding(get: { model.sound }, set: { model.setSound($0) })) {
                     Text("Sound")
@@ -529,6 +538,22 @@ struct MachinePane: View {
         .formStyle(.grouped)
         .toggleStyle(.switch)
         .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// The switches Sparehost Companion changes inside it.
+    private func inside(_ names: [GuestSwitches.Name]) -> some View {
+        ForEach(names, id: \.self) { switchName in
+            Toggle(isOn: Binding(get: { model.guest.isOn(switchName) }, set: { model.set(switchName, $0) })) {
+                Text(GuestSwitches.title(switchName))
+                Text(model.note(switchName))
+            }
+            .disabled(!model.canChange(switchName))
+        }
+    }
+    @ViewBuilder private var insideNote: some View {
+        if !model.guestKnown, !model.guestNote.isEmpty {
+            Label(model.guestNote, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+        }
     }
 
     private var sizes: some View {
@@ -548,17 +573,9 @@ struct MachinePane: View {
                     Text("Sync clipboard")
                     Text("Copy on this Mac or the virtual Mac, paste on the other.")
                 }
-                ForEach(GuestSwitches.Name.allCases, id: \.self) { switchName in
-                    Toggle(isOn: Binding(get: { model.guest.isOn(switchName) }, set: { model.set(switchName, $0) })) {
-                        Text(GuestSwitches.title(switchName))
-                        Text(model.note(switchName))
-                    }
-                    .disabled(!model.canChange(switchName))
-                }
+                inside(GuestSwitches.Name.allCases)
             } footer: {
-                if !model.guestKnown, !model.guestNote.isEmpty {
-                    Label(model.guestNote, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
-                }
+                insideNote
             }
             Section {
                 Toggle(isOn: Binding(get: { model.sound }, set: { model.setSound($0) })) {

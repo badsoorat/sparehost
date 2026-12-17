@@ -125,6 +125,7 @@ final class QEMUProcess: @unchecked Sendable {
     private let process = Process()
     private let sockets: URL
     let screenPath: String
+    let linePath: String
     private let controlPath: String
     private let queue = DispatchQueue(label: "sparehost.qemu")
     private var link: SocketLink?
@@ -137,6 +138,8 @@ final class QEMUProcess: @unchecked Sendable {
     private(set) var shutdownReason: String?
     /// On QEMU's own queue, once, when the process has ended.
     var onExit: (() -> Void)?
+    /// On QEMU's own queue: Sparehost Companion in Windows took its end of the line, or let go of it.
+    var onCompanion: ((Bool) -> Void)?
 
     /// `lock`: an open, locked runtime.lock; QEMU gets its own hold of it.
     init(machine: Machine, directory: URL, mode: QEMUCommand.Mode, sound: Bool, lock: Int32) throws {
@@ -148,10 +151,11 @@ final class QEMUProcess: @unchecked Sendable {
         sockets = base
         controlPath = base.appendingPathComponent("control").path
         screenPath = base.appendingPathComponent("screen").path
+        linePath = base.appendingPathComponent("line").path
         try WindowsEngine.prepareFirmware(in: directory)
         try FileManager.default.createDirectory(at: sockets, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let command = QEMUCommand(machine: machine, mode: mode, share: engine.appendingPathComponent("share").path,
-                                  control: controlPath, screen: screenPath, sound: sound)
+                                  control: controlPath, screen: screenPath, line: linePath, sound: sound)
         process.executableURL = WindowsEngine.program
         process.arguments = command.arguments
         process.currentDirectoryURL = directory
@@ -194,6 +198,7 @@ final class QEMUProcess: @unchecked Sendable {
             case .reply(let id?, let values): waiting.removeValue(forKey: id)?.resume(returning: values)
             case .failure(let id?, let message): waiting.removeValue(forKey: id)?.resume(throwing: Failure(message))
             case .event("SHUTDOWN", let values): shutdownReason = values["reason"]
+            case .event("VSERPORT_CHANGE", let values) where values["id"] == WindowsCompanionLine.id: onCompanion?(values["open"] == "true")
             default: break
             }
         }
@@ -244,6 +249,7 @@ final class QEMUProcess: @unchecked Sendable {
         link?.close(); link = nil
         clean()
         onExit?(); onExit = nil
+        onCompanion = nil
         exits.forEach { $0.resume() }
         exits = []
     }

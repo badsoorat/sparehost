@@ -52,7 +52,7 @@ opts=(--package-path "$HERE" --scratch-path "$WORK/build" --disable-sandbox
       -c release)
 swift build "${opts[@]}"
 BIN="$(swift build "${opts[@]}" --show-bin-path)/terminal-mac"
-SOURCE_HASH=$(find Package.swift Sources resources skills -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-12)
+SOURCE_HASH=$(find Package.swift Sources resources skills windows-companion -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-12)
 
 # 3. The app: our host program as `sparehost`, the release's guest helper, terminal-mac's own skill, and an icon file
 #    (so Finder, Launchpad and the DMG show the icon too, not only the Dock while it runs), drawn on this Mac.
@@ -142,6 +142,7 @@ ENGINE="$NEW/Contents/Resources/windows-engine"   # its firmware and the Windows
 mkdir -p "$HELPER" "$ENGINE"
 ditto "$QEMU/bin" "$HELPER/bin"; ditto "$QEMU/lib" "$HELPER/lib"
 ditto "$QEMU/share" "$ENGINE/share"; ditto "$QEMU/drivers" "$ENGINE/drivers"
+ditto windows-companion "$ENGINE/companion"   # Sparehost Companion for Windows: its source, built inside Windows
 cp "$QEMU"/licenses/* "$NEW/Contents/Resources/Licenses/"
 
 # 5. Sign with Sparehost's own certificate, so every version is the same app to macOS (it keeps permissions across

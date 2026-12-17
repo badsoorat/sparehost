@@ -25,12 +25,26 @@ enum GuestSwitches {
         var build = 0
         /// Mute microphone, live (build 8); not one of the three switches above.
         var micMuted = false
+        /// nil on a virtual Mac; on Windows whose account it is: "local", "microsoft", "work" or "none".
+        var windowsAccount: String?
         func isOn(_ name: Name) -> Bool {
             switch name { case .passwordless: return passwordless; case .unlocked: return unlocked; case .awake: return awake }
         }
     }
+}
+
+extension GuestSwitches.State {
+    /// As Sparehost Companion in Windows says it.
+    init(windows values: [String: String]) {
+        self.init(passwordless: values["passwordless"] == "true", awake: values["awake"] == "true", hasPassword: values["hasPassword"] != "false",
+                  build: Int(values["build"] ?? "") ?? 0, windowsAccount: values["account"] ?? "local")
+    }
+}
+
+extension GuestSwitches {
 
     static func state(_ exchange: URL) async -> State? {
+        if let windows = WindowsGuest(exchange) { return await windows.state().map(State.init(windows:)) }
         guard let values = await Companion.state(exchange) else { return nil }
         return State(passwordless: values["passwordless"] == "true", unlocked: values["unlocked"] == "true",
                      awake: values["awake"] == "true", hasPassword: values["hasPassword"] != "false",
@@ -44,6 +58,7 @@ enum GuestSwitches {
     /// Opens the companion if it isn't running, then waits for a copy new enough: an older one updates itself from the
     /// shared folder within about 30 seconds of Sparehost being updated.
     static func ready(_ exchange: URL, note: @escaping (String) -> Void, quitTerminal: Bool = false) async -> Readiness {
+        if let windows = WindowsGuest(exchange) { return await windows.ready(note: note) }
         if await Companion.state(exchange) == nil {
             note("Looking for Sparehost Companion inside it…")
             switch await Companion.open(exchange, note: note, quitTerminal: quitTerminal) {
@@ -71,27 +86,42 @@ enum GuestSwitches {
         if name == .unlocked, !state.hasPassword {
             throw Failure("It has no password, so there's nothing to unlock. Keep it unlocked is for a virtual Mac with a password.")
         }
+        if let account = state.windowsAccount {
+            if name == .passwordless, account == "microsoft" {
+                throw Failure("This Windows signs in with a Microsoft account, and its password is Microsoft's. In Windows, choose Settings ▸ Accounts ▸ Your info ▸ Sign in with a local account instead, then try again.")
+            }
+            if name == .passwordless, account == "work" {
+                throw Failure("This Windows signs in with a work or school account, and its password isn't this Windows' to change.")
+            }
+            // Sparehost Companion runs as Windows itself: only a change of the password needs the old one.
+            return Needs(current: state.hasPassword && name == .passwordless, new: name == .passwordless && !on)
+        }
         return Needs(current: state.hasPassword, new: name == .passwordless && !on)
     }
 
     /// Makes the change; returns the new state and one line per step ("✓ …" done, "! …" to look at).
     static func change(_ name: Name, on: Bool, exchange: URL, password: String, newPassword: String = "") async throws -> (State, [String]) {
-        guard let box = Companion.box(exchange) else { throw Failure("The shared folder is missing") }
-        let reply: Reply
+        let values: [String: String]
         do {
-            reply = try await box.call(Request(action: name.rawValue,
-                                               arguments: ["on": String(on), "password": password, "newPassword": newPassword], timeout: 120))
+            if let windows = WindowsGuest(exchange) {
+                values = try await windows.change(name, on: on, password: password, newPassword: newPassword)
+                return (State(windows: values), steps(values))
+            }
+            guard let box = Companion.box(exchange) else { throw Failure("The shared folder is missing") }
+            values = try await box.call(Request(action: name.rawValue,
+                                               arguments: ["on": String(on), "password": password, "newPassword": newPassword], timeout: 120)).values
         } catch let error where error.localizedDescription == WrongPassword().errorDescription {
             throw WrongPassword()
         }
-        let values = reply.values
         let state = State(passwordless: values["passwordless"] == "true", unlocked: values["unlocked"] == "true",
                           awake: values["awake"] == "true", hasPassword: values["hasPassword"] != "false", build: neededBuild)
-        let steps = (values["steps"] ?? "").split(separator: "\n").map { line -> String in
+        return (state, steps(values))
+    }
+    private static func steps(_ values: [String: String]) -> [String] {
+        (values["steps"] ?? "").split(separator: "\n").map { line -> String in
             let parts = line.split(separator: "|", maxSplits: 1).map(String.init)
             return (parts.first == "OK" ? "✓ " : "! ") + (parts.last ?? "")
         }
-        return (state, steps)
     }
 
     // MARK: Words (the Settings window and the command line say the same)
@@ -104,7 +134,13 @@ enum GuestSwitches {
         }
     }
 
-    static func detail(_ name: Name, _ state: State?) -> String {
+    /// The ones a Windows machine has (SettingsCatalog.onWindows).
+    static let onWindows: [Name] = [.passwordless, .awake]
+
+    static func detail(_ name: Name, _ state: State?, windows: Bool = false) -> String {
+        if windows {
+            return name == .awake ? "Its display stays on, and it never sleeps." : "Removes its password: it signs in by itself when it starts."
+        }
         switch name {
         case .passwordless:
             return "Removes its password: it logs in by itself, and admin commands and most password boxes don't ask."
@@ -121,7 +157,7 @@ enum GuestSwitches {
     /// Only on a real terminal, for the person to type; echo off. Agents get told to ask the person instead.
     static func readSecret(_ prompt: String, retry command: String) throws -> String {
         guard isatty(STDIN_FILENO) == 1 else {
-            throw Failure("This needs the virtual Mac's password, and agents never type passwords. Ask the user to run `\(command)` in Terminal themselves, or to use Sparehost ▸ Settings.")
+            throw Failure("This needs its password, and agents never type passwords. Ask the user to run `\(command)` in Terminal themselves, or to use Sparehost ▸ Settings.")
         }
         var buffer = [CChar](repeating: 0, count: 1024)
         guard let read = readpassphrase(prompt, &buffer, buffer.count, RPP_REQUIRE_TTY) else { throw Failure("No password read") }

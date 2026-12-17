@@ -35,15 +35,16 @@ public struct WindowsSetup: Equatable {
     /// Microsoft's public key for choosing Windows 11 Pro at setup. It doesn't activate anything: the person's own licence does.
     static let proKey = "VK7JG-NPHTM-C97JM-9MPGT-3V66T"
 
-    /// Every file of the answer disk; `drivers` are the files of the engine's drivers folder ("NetKVM/netkvm.inf").
-    public func files(drivers: [FATImage.File]) -> [FATImage.File] {
+    /// Every file of the answer disk; `drivers` are the files of the engine's drivers folder ("NetKVM/netkvm.inf"), `companion`
+    /// Sparehost Companion's (WindowsCompanionLine.diskFiles).
+    public func files(drivers: [FATImage.File], companion: [FATImage.File] = []) -> [FATImage.File] {
         func text(_ path: String, _ content: String) -> FATImage.File {
             FATImage.File(path: path, data: Data(content.replacingOccurrences(of: "\n", with: "\r\n").utf8))
         }
         return [text("autounattend.xml", setupAnswers), text("startup.nsh", "echo \(Self.started)\n" + (0..<4).map { "if exist fs\($0):\\efi\\boot\\bootaa64.efi then\n  fs\($0):\\efi\\boot\\bootaa64.efi\nendif\n" }.joined()),
                 text("sparehost/install.cmd", installScript), text("sparehost/diskpart.txt", Self.diskpart),
                 text("sparehost/unattend.xml", firstStartAnswers), text("sparehost/ready.cmd", Self.readyScript)]
-            + drivers.map { FATImage.File(path: "drivers/" + $0.path, data: $0.data) }
+            + drivers.map { FATImage.File(path: "drivers/" + $0.path, data: $0.data) } + companion
     }
 
     // MARK: Notes the scripts leave
@@ -195,6 +196,8 @@ public struct WindowsSetup: Equatable {
     /// Runs once, as the new account first signs in. The screen and the machine stay awake (an agent may be using it), and
     /// no hibernation file takes the Mac's disk space. Windows Update downloads by itself but installs only when asked, as in
     /// a virtual Mac Sparehost sets up: by default Windows restarts itself in the night, in the middle of an agent's work.
+    /// The password never has to change (by default after 42 days, even an empty one). Last, Sparehost Companion; without
+    /// it Windows is still ready, and Settings adds it later.
     static let readyScript = """
     @echo off
     set N=SPAREHOST-
@@ -205,6 +208,9 @@ public struct WindowsSetup: Equatable {
     reg add %AU% /v NoAutoUpdate /t REG_DWORD /d 0 /f
     reg add %AU% /v AUOptions /t REG_DWORD /d 3 /f
     reg add %AU% /v NoAutoRebootWithLoggedOnUsers /t REG_DWORD /d 1 /f
+    net accounts /maxpwage:unlimited
+    if exist %1\\companion\\setup.cmd call %1\\companion\\setup.cmd %1
+    set N=SPAREHOST-
     echo %N%READY > %1\\sparehost\\ready.txt
     shutdown /s /t 10
 

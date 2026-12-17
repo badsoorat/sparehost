@@ -309,7 +309,7 @@ final class CLI {
     set NAME SETTING on|off     A virtual Mac's: clipboard, sound, microphone, camera, passwordless, unlocked, awake;
                                 screen sharp|standard (while it's off); while it runs: mute (its microphone, live)
                                 and share-camera (this Mac's camera, live).
-                                A Windows machine has sound only
+                                A Windows machine has sound, passwordless and awake
     set SETTING on|off          Sparehost's: toolbar-in-full-screen, ask-before-closing-tab,
                                 check-updates, install-updates
     updates [--check]           Version and update settings; --check checks now (app open)

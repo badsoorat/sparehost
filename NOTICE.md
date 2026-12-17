@@ -35,8 +35,8 @@ Sparehost release as `Sparehost-VERSION-qemu-source.tar`. Sparehost's own code s
 ## Windows
 
 Sparehost contains nothing of Windows. You download it from Microsoft's own page, under Microsoft's terms and with your own
-licence. Sparehost checks the file against the checksums on that page. The two drivers it adds inside Windows
-(NetKVM for the network, viogpudo for the screen) come from the
+licence. Sparehost checks the file against the checksums on that page. The three drivers it adds inside
+Windows (NetKVM for the network, viogpudo for the screen, vioserial for the line to Sparehost Companion) come from the
 [virtio-win](https://github.com/virtio-win/kvm-guest-drivers-windows) project, under its BSD licence, signed by its makers.
 
 ## macOS downloads

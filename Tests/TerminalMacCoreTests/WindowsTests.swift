@@ -127,7 +127,7 @@ final class WindowsTests: XCTestCase {
     func testAnswerFilesAreWellFormedAndHoldNoNote() throws {
         for account in ["windows11", nil] {
             let setup = WindowsSetup(imageIndex: 6, language: "en-GB", account: account, computerName: "WINDOWS11-PC", timeZone: "India Standard Time")
-            let files = setup.files(drivers: [FATImage.File(path: "NetKVM/netkvm.inf", data: Data("x".utf8))])
+            let files = setup.files(drivers: [FATImage.File(path: "NetKVM/netkvm.inf", data: Data("x".utf8))], companion: try companionFiles())
             for file in files where file.path.hasSuffix(".xml") {
                 _ = try XMLDocument(data: file.data)
             }
@@ -136,6 +136,8 @@ final class WindowsTests: XCTestCase {
             XCTAssertTrue(script.contains("\r\n") && !script.contains("\r\r"))
             let ready = String(decoding: files.first { $0.path == "sparehost/ready.cmd" }!.data, as: UTF8.self)
             XCTAssertTrue(ready.contains("reg add %AU% /v AUOptions /t REG_DWORD /d 3 /f\r\n") && ready.contains("HKLM\\SOFTWARE\\Policies"))
+            XCTAssertTrue(ready.contains("net accounts /maxpwage:unlimited\r\nif exist %1\\companion\\setup.cmd call %1\\companion\\setup.cmd %1\r\n"))
+            XCTAssertTrue(files.contains { $0.path == "companion/setup.cmd" })
             let answers = String(decoding: files.first { $0.path == "sparehost/unattend.xml" }!.data, as: UTF8.self)
             XCTAssertEqual(answers.contains("<AutoLogon>"), account != nil)
             XCTAssertEqual(WindowsSetup.note(in: try FATImage.make(files, label: WindowsSetup.diskLabel)), .none)
@@ -180,12 +182,64 @@ final class WindowsTests: XCTestCase {
         _ = try run("/usr/bin/hdiutil", ["detach", "-force", device])
     }
 
+    // MARK: Sparehost Companion for Windows
+
+    private var companionFolder: URL {
+        URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("windows-companion")   // the tests run in the repo's folder
+    }
+    private func companionFiles() throws -> [FATImage.File] {
+        try WindowsCompanionLine.diskFiles { try Data(contentsOf: companionFolder.appendingPathComponent($0)) }
+    }
+
+    func testCompanionFilesFitWindowsAndThisSparehost() throws {
+        let files = try companionFiles()
+        XCTAssertEqual(files.map(\.path), ["companion/SparehostCompanion.cs", "companion/setup.cmd", "companion/add.cmd"])
+        let source = String(decoding: files[0].data, as: UTF8.self)
+        XCTAssertTrue(files[0].data.starts(with: [0xEF, 0xBB, 0xBF]))
+        XCTAssertTrue(source.contains("const int Build = \(WindowsCompanionLine.build);"))
+        XCTAssertTrue(source.contains("Global\\\(WindowsCompanionLine.port)"))
+        for file in files {
+            let text = String(decoding: file.data, as: UTF8.self)
+            XCTAssertTrue(text.contains("\r\n") && !text.contains("\r\r"))
+            XCTAssertFalse(text.replacingOccurrences(of: "\r\n", with: "").contains("\n"))
+        }
+        XCTAssertTrue(WindowsCompanionLine.command.count < 259)   // the Run box takes no more
+        // Nothing on the disk looks like a note before the scripts ran.
+        XCTAssertEqual(WindowsCompanionLine.note(in: try FATImage.make(files, label: "SPAREHOST")), .none)
+    }
+
+    func testCompanionNotesAndTheInstallersDontMix() {
+        func image(_ text: String) -> Data { Data(count: 900) + Data(text.utf8) + Data(count: 900) }
+        XCTAssertEqual(WindowsCompanionLine.note(in: image("SPAREHOST-COMPANION-ASKING \r\n")), .asking)
+        XCTAssertEqual(WindowsCompanionLine.note(in: image("SPAREHOST-COMPANION-ASKING SPAREHOST-COMPANION-REFUSED")), .refused)
+        XCTAssertEqual(WindowsCompanionLine.note(in: image("SPAREHOST-COMPANION-ASKING SPAREHOST-COMPANION-RUNNING")), .running)
+        XCTAssertEqual(WindowsCompanionLine.note(in: image("SPAREHOST-COMPANION-RUNNING SPAREHOST-COMPANION-ADDED")), .added)
+        let failed = image("SPAREHOST-COMPANION-RUNNING SPAREHOST-COMPANION-FAILED:building Sparehost Companion \r\n")
+        XCTAssertEqual(WindowsCompanionLine.note(in: failed), .failed("building Sparehost Companion"))
+        XCTAssertEqual(WindowsSetup.note(in: failed), .none)   // a new Windows is still ready without it
+    }
+
+    func testTheLinesWords() {
+        XCTAssertEqual(String(decoding: WindowsCompanionLine.ask("awake", ["on": "true"], id: "a"), as: UTF8.self), "{\"do\":\"awake\",\"id\":\"a\",\"on\":\"true\"}\n")
+        let good = WindowsCompanionLine.answer(Data(#"{"id":"a","ok":"true","awake":"true"}"#.utf8))
+        XCTAssertEqual(good?.id, "a")
+        XCTAssertEqual(try good?.result.get()["awake"], "true")
+        let bad = WindowsCompanionLine.answer(Data(#"{"id":"b","ok":"false","error":"That password was not accepted."}"#.utf8))
+        if case .failure(let why)? = bad?.result { XCTAssertEqual(why.localizedDescription, "That password was not accepted.") } else { XCTFail("not a failure") }
+        XCTAssertNil(WindowsCompanionLine.answer(Data("half a li".utf8)))
+    }
+
+    func testAWindowsMachinesSettings() {
+        XCTAssertEqual(SettingsCatalog.machine(.windows).map(\.name), ["sound", "passwordless", "awake"])
+        XCTAssertTrue(SettingsCatalog.macOnly("unlocked").hasSuffix("A Windows machine has: awake, passwordless, sound."))
+    }
+
     // MARK: QEMU
 
     func testTheCommand() {
         let machine = Machine(name: "w", cpu: 4, memoryGiB: 6, diskGiB: 64, width: 1440, height: 900, os: .windows)
         func line(_ mode: QEMUCommand.Mode) -> String {
-            QEMUCommand(machine: machine, mode: mode, share: "/a b/share", control: "/t/q", screen: "/t/v", sound: true).arguments.joined(separator: "|")
+            QEMUCommand(machine: machine, mode: mode, share: "/a b/share", control: "/t/q", screen: "/t/v", line: "/t/l", sound: true).arguments.joined(separator: "|")
         }
         let run = line(.run), install = line(.install(disc: "/Volumes/x/a,b.iso"))
         XCTAssertTrue(run.contains("virtio-gpu-pci,xres=1440,yres=900"))
@@ -197,9 +251,14 @@ final class WindowsTests: XCTestCase {
         XCTAssertTrue(install.contains("ramfb"))
         // On the firmware's start list: it wakes no other USB disk, and startup.nsh is on this one (2026-12-17).
         XCTAssertTrue(install.contains("drive=answers,removable=on,bootindex=2"))
+        // The line to Sparehost Companion: after the network card, which must stay where an installed Windows knows it.
+        let port = "virtserialport,bus=line.0,chardev=companion,name=com.sparehost.0,id=companion"
+        XCTAssertTrue(run.range(of: "virtio-net-pci")!.lowerBound < run.range(of: "virtio-serial-pci")!.lowerBound)
+        XCTAssertTrue(run.contains("unix") && run.contains("path=/t/l,server=on,wait=off") && run.contains(port))
+        XCTAssertTrue(line(.firstStart).contains(port) && !install.contains("virtio-serial"))
         XCTAssertTrue(line(.firstStart).contains("answers.img") && !line(.firstStart).contains("ramfb"))
         var offline = machine; offline.network = false
-        XCTAssertTrue(QEMUCommand(machine: offline, mode: .run, share: "s", control: "c", screen: "v", sound: false).arguments.contains("-nic"))
+        XCTAssertTrue(QEMUCommand(machine: offline, mode: .run, share: "s", control: "c", screen: "v", line: "l", sound: false).arguments.contains("-nic"))
     }
 
     func testControlMessages() {

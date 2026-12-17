@@ -17,8 +17,8 @@ touching your own desktop.
   opens inside Sparehost) and click their Download button. Sparehost downloads it, checks it against Microsoft's
   checksum and installs it with no window, about half an hour after the download. Windows needs your own licence. Windows
   machines don't count toward Apple's two. They start straight to the desktop with no password, stay awake, and wait
-  for you to install updates. Not there yet: switches for those in Settings, the shared clipboard, the microphone and camera, shared
-  folders, and a screen that follows the window's size.
+  for you to install updates; Settings has a switch for the password and one for staying awake. Not there yet: the shared
+  clipboard, the microphone and camera, shared folders, and a screen that follows the window's size.
 - **Set it up for me:** a new virtual Mac can be ready with nobody at it. Sparehost answers macOS's setup screens
   itself, with no window (English, your Mac's region, no Apple Account), then makes it passwordless and keeps it
   awake. A switch in New Virtual Machine, or `sparehost setup NAME`.

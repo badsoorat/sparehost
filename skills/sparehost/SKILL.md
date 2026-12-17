@@ -25,7 +25,7 @@ Opening an app: `key cmd+space`, `type "Safari"`, `key return`. Prefer keyboard 
 - Keys: `win`, `win+r`, `win+e`, `ctrl+c`, `alt+f4`, `ctrl+alt+delete`. Opening an app: `key win`, `type "Notepad"`, `key return`.
 - `type` takes what a US keyboard can type; anything else is refused before a key is pressed. After a long text, check it in a screenshot: with Windows at full load a letter can go missing. `scroll` is up and down only.
 - Its screen keeps one size (`sparehost ls`), and screenshots are in its pixels. There is no login screen unless the user sets a password. It never sleeps, and Windows downloads updates but installs them only when someone presses Install in Windows Update.
-- Its only Sparehost setting is `sound`. `setup`, `view`, `display` and the clipboard, microphone and camera are for virtual Macs.
+- Its Sparehost settings are `sound`, `passwordless` and `awake`. The last two change Windows itself while it runs, through Sparehost Companion. A Windows made with 1.2.0 doesn't have it: the first `sparehost set NAME awake on` adds it (about a minute; it types in Windows' Run box and answers Windows' question with Yes, so don't click or type there meanwhile, and Windows must be at its desktop). `passwordless off` needs a new password, which the user types. `setup`, `view`, `display` and the clipboard, microphone and camera are for virtual Macs.
 - It doesn't count toward Apple's two running virtual Macs.
 
 ```bash

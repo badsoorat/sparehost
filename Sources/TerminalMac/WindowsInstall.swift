@@ -146,7 +146,7 @@ final class WindowsInstaller {
         let disk = try FileHandle(forWritingTo: file(QEMUCommand.disk))
         try disk.truncate(atOffset: UInt64(machine.diskGiB) * 1_073_741_824)
         try disk.close()
-        let answers = try FATImage.make(setup.files(drivers: WindowsEngine.drivers()), label: WindowsSetup.diskLabel)
+        let answers = try FATImage.make(setup.files(drivers: WindowsEngine.drivers(), companion: WindowsCompanionSetup.files()), label: WindowsSetup.diskLabel)
         try answers.write(to: file(QEMUCommand.answers))
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file(QEMUCommand.answers).path)
 
@@ -165,6 +165,9 @@ final class WindowsInstaller {
             default: throw Failure("Windows' first start stopped before it finished. Try again.")
             }
         }
+        if let said = try? Data(contentsOf: file(QEMUCommand.answers), options: .mappedIfSafe), WindowsCompanionLine.note(in: said) == .added {
+            FileManager.default.createFile(atPath: WindowsCompanionSetup.mark(directory).path, contents: nil, attributes: [.posixPermissions: 0o600])
+        } else if setup.account != nil { stderr("Windows is ready, but without Sparehost Companion; Settings adds it when a switch needs it.") }
         machine.installed = true
         try store.save(machine)
         for name in [QEMUCommand.answers, QEMUCommand.serial] { try? FileManager.default.removeItem(at: file(name)) }

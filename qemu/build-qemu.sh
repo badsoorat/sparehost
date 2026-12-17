@@ -12,7 +12,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 VERSION=11.1.4
-REVISION=2        # raise it when anything here changes what is built
+REVISION=3        # raise it when anything here changes what is built
 MACOS=14.0        # the oldest macOS Sparehost runs on
 VENDOR="${WORK:-$HOME/Library/Caches/sparehost-build}/vendor/qemu-$VERSION-$REVISION"
 OUT="$VENDOR/out"
@@ -116,10 +116,10 @@ for source, name in [("edk2-aarch64-code.fd", "firmware-code.bin"), ("edk2-arm-v
 PY
 cp "$P/share/qemu/keymaps/en-us" "$NEW/share/keymaps/"
 
-# The two Windows drivers it needs (network and screen), signed by their makers, from the virtio-win disc.
+# The three Windows drivers it needs (network, screen, and the line to Sparehost Companion), signed by their makers, from the virtio-win disc.
 MNT="$B/virtio-win"; mkdir -p "$MNT"
 hdiutil attach -quiet -readonly -nobrowse -mountpoint "$MNT" "$SRC/virtio-win-0.1.302.iso"
-for d in NetKVM viogpudo; do
+for d in NetKVM viogpudo vioserial; do
   mkdir -p "$NEW/drivers/$d"
   find "$MNT/$d/w11/ARM64" -type f ! -name '*.pdb' ! -name '*.md' -exec cp {} "$NEW/drivers/$d/" \;
 done
@@ -158,5 +158,6 @@ TXT
 tar --uid 0 --gid 0 --uname "" --gname "" -cf "$VENDOR/source.tar" -C "$B/source" "${S##*/}"
 touch "$NEW/complete"
 mv "$NEW" "$OUT"
+[ -n "${QEMU_BUILD_DIR:-}" ] || rm -rf "$B"   # 2 GB nobody needs again
 say "QEMU is ready: $(du -sh "$OUT" | cut -f1 | tr -d ' '), its source $(du -sh "$VENDOR/source.tar" | cut -f1 | tr -d ' ')."
 echo "$OUT"

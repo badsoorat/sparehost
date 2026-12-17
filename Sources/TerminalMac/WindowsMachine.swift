@@ -60,12 +60,14 @@ final class WindowsRuntime: RunningMachine {
     let screen = ScreenLink()
     private let mailbox: Mailbox
     private let engine: QEMUProcess
+    private let line = WindowsLine()
     private var lock: Int32
     private var loop: Task<Void, Never>?
     private var input: Task<Void, Never>?
     private var state = "starting"
     private var finished = false
     private(set) var stopping = false
+    private(set) var startedAt = Date()
     var stopDeadline: Date?
     var onStop: ((WindowsRuntime, Error?) -> Void)?
     var onShow: (() -> Void)?
@@ -93,7 +95,18 @@ final class WindowsRuntime: RunningMachine {
 
     func start() async throws {
         do {
+            let line = self.line
+            engine.onCompanion = { [directory, name] open in
+                line.portChanged(open: open)
+                guard open else { return }
+                Task { @MainActor in
+                    guard (try? await line.ask("state", timeout: 30)) != nil else { return }   // the firmware, not the Companion
+                    FileManager.default.createFile(atPath: WindowsCompanionSetup.mark(directory).path, contents: nil, attributes: [.posixPermissions: 0o600])
+                    NotificationCenter.default.post(name: MachineLibrary.changed, object: name)   // Settings shows its switches
+                }
+            }
             try await engine.start()
+            line.connect(engine.linePath)
             engine.onExit = { [weak self] in Task { @MainActor in self?.finish() } }
             guard engine.isRunning else { throw engine.endError ?? Failure("The Windows engine stopped.") }
             try await screen.connect(engine.screenPath)
@@ -106,14 +119,19 @@ final class WindowsRuntime: RunningMachine {
             throw error
         }
         state = "running"
+        startedAt = Date()
+        try? FileManager.default.removeItem(at: directory.appendingPathComponent(WindowsCompanionSetup.image))   // left when the power was cut while adding it
         _ = view   // takes the pictures from the first one, shown or not
         log("VM '\(machine.name)' is running (Windows, QEMU PID \(engine.pid)).")
         loop = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled {
                 do { 
                     for request in try mailbox.requests() {
+                        let adding = request.action == "companion" && request.arguments["verb"] == "add"
+                        // Changes inside Windows take a while, and nothing waits for them.
+                        if request.action == "companion", !adding { Task { @MainActor [weak self] in await self?.handle(request) }; continue }
                         // Typing can take minutes. Agents' mouse and keys wait for each other, and nothing else waits for them.
-                        guard request.action == "drive", !["status", "screenshot", "snapshot"].contains(request.arguments["verb"] ?? "") else { await handle(request); continue }
+                        guard adding || (request.action == "drive" && !["status", "screenshot", "snapshot"].contains(request.arguments["verb"] ?? "")) else { await handle(request); continue }
                         let before = input
                         input = Task { @MainActor [weak self] in
                             await before?.value
@@ -164,10 +182,32 @@ final class WindowsRuntime: RunningMachine {
         stopDeadline = nil
         loop?.cancel(); loop = nil
         screen.close()
+        line.close()
         if lock >= 0 { close(lock); lock = -1 }
         let error = engine.endError
         log(error.map { "The virtual machine stopped: \($0.localizedDescription)" } ?? "Windows shut down.")
         onStop?(self, error)
+    }
+
+    /// Sparehost Companion inside Windows: what it says, bringing it in, replacing an older one, and its two switches.
+    private func companion(_ arguments: [String: String]) async throws -> [String: String] {
+        guard state == "running", !stopping else { throw Failure("It is \(stateName).") }
+        switch arguments["verb"] ?? "" {
+        case "state": return try await line.ask("state", timeout: 8)
+        case "add": try await WindowsCompanionSetup.run(on: self, engine: engine, line: line); return [:]
+        case "update":
+            _ = try await line.ask("update", ["source": WindowsCompanionSetup.source().base64EncodedString()], timeout: 60)
+            for _ in 0..<60 {
+                try await Task.sleep(nanoseconds: 500_000_000)
+                if line.isOpen, let now = try? await line.ask("state", timeout: 8), Int(now["build"] ?? "") ?? 0 >= WindowsCompanionLine.build { return now }
+            }
+            throw Failure("Sparehost Companion in Windows didn't start again. Restart Windows, then try again.")
+        case let verb where ["passwordless", "awake"].contains(verb):
+            let values = try await line.ask(verb, arguments, timeout: 55)
+            log("companion: \(verb) \(values[verb] == "true" ? "on" : "off")")
+            return values
+        case let verb: throw Failure("Unknown companion action: \(verb)")
+        }
     }
 
     private func handle(_ request: Request) async {
@@ -178,6 +218,7 @@ final class WindowsRuntime: RunningMachine {
             case "show": onShow?()
             case "hide": onHide?()
             case "drive": values = try await WindowsDrive.run(request, on: self)
+            case "companion": values = try await companion(request.arguments)
             case "set":
                 let setting = try SettingsCatalog.named(request.arguments["setting"] ?? "", scope: .machine)
                 try SettingsApply.apply(setting, machine: machine.name, value: request.arguments["value"] ?? "", store: MachineLibrary.shared.store)

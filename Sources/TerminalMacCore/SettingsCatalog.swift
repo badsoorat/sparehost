@@ -47,8 +47,8 @@ public enum SettingsCatalog {
         SettingInfo(name: "screen", scope: .machine, title: "Screen", kind: .screen),
     ]
 
-    /// What a Windows machine has of them; the others work through Sparehost Companion, a Mac app.
-    public static let onWindows: Set<String> = ["sound"]
+    /// What a Windows machine has of them; the others are not there for Windows yet, or are about macOS.
+    public static let onWindows: Set<String> = ["sound", "passwordless", "awake"]
     public static func macOnly(_ name: String) -> String { "\(name) is only for a virtual Mac. A Windows machine has: \(onWindows.sorted().joined(separator: ", "))." }
     /// The settings a machine has.
     public static func machine(_ guest: GuestOS) -> [SettingInfo] {
