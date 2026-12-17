@@ -24,9 +24,8 @@ final class HomeModel: ObservableObject {
         let failed: String?
         /// Started or made while two were running: it goes as soon as a place is free.
         var waiting = false
-        /// Its system's name and major version ("macOS", 26), for the face an Off card shows.
+        /// Its system ("macOS" or "Windows"), for the logo an Off card shows.
         var system = "macOS"
-        var major: Int? = nil
         var isRunning: Bool { state.isOn }
         var isOff: Bool { state == .stopped }
     }
@@ -82,8 +81,7 @@ final class HomeModel: ObservableObject {
                         size: HomeSummary.gb(used[name] ?? 0), thumbnail: thumbnail, thumbnailStamp: stamp,
                         progress: failed == nil ? job?.progress.percent.map { $0 / 100 } : nil,
                         progressNote: failed == nil ? job.map { [$0.progress.status, $0.progress.amount].compactMap { $0 }.joined(separator: " · ") } : nil,
-                        failed: failed, waiting: library.isWaiting(name), system: machine.isWindows ? "Windows" : "macOS",
-                        major: machine.osVersion.flatMap { Int($0.split(separator: ".").first ?? "") })
+                        failed: failed, waiting: library.isWaiting(name), system: machine.isWindows ? "Windows" : "macOS")
         }
         let running = cards.filter { $0.state.isOn || ($0.state == .installing && $0.failed == nil) }.count
         summary = HomeSummary.line(count: library.machines.count, usedBytes: used.values.reduce(0, +), freeBytes: library.freeSpace,
@@ -518,7 +516,7 @@ struct CardThumbnail: View {
             .overlay {
                 ZStack {
                     if card.isOff {
-                        OffFace(picture: soft, system: card.system, major: card.major).transition(.opacity)
+                        OffFace(picture: soft, system: card.system).transition(.opacity)
                     } else if let image {
                         Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).id(card.thumbnailStamp).transition(.opacity)
                     } else {
@@ -683,13 +681,12 @@ enum ThumbnailCache {
     }
 }
 
-/// An Off card's face (1.1.3, picked from a drawn board): its own last screen, softened and dimmed, with "macOS 26" in
-/// the system font. Our own type only: Apple's macOS badges and logo are Apple's artwork and marks, not ours to show.
-/// A virtual Mac that never showed a screen gets our own dark-blue fill under the same words.
+/// An Off card's face: its own last screen, softened and dimmed, under its system's logo alone, so a Mac and a Windows
+/// machine tell apart at a glance (the name and version stay in the line under the card). One that never
+/// showed a screen gets our own dark-blue fill under the same logo.
 struct OffFace: View {
     let picture: NSImage?
     var system = "macOS"
-    let major: Int?
     static let fill = LinearGradient(colors: [Color(red: 0.16, green: 0.22, blue: 0.36), Color(red: 0.10, green: 0.12, blue: 0.20)],
                                      startPoint: .topLeading, endPoint: .bottomTrailing)
 
@@ -704,16 +701,32 @@ struct OffFace: View {
                 } else {
                     Self.fill
                 }
-                VStack(spacing: 0) {
-                    Text(verbatim: system).font(.system(size: max(10, width * 0.05), weight: .medium)).foregroundStyle(.white.opacity(0.8))
-                    if let major {
-                        Text(verbatim: "\(major)").font(.system(size: max(28, width * 0.18), weight: .thin)).foregroundStyle(.white)
-                    }
-                }
-                .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
-                .accessibilityHidden(true)
+                logo(max(30, width * 0.19))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
+                    .accessibilityHidden(true)   // the card's own words already say the system
             }
         }
+    }
+
+    @ViewBuilder private func logo(_ size: CGFloat) -> some View {
+        if system == "Windows" {
+            WindowsLogo().frame(width: size * 0.84, height: size * 0.84)   // solid squares look bigger than the apple
+        } else {
+            Image(systemName: "apple.logo").font(.system(size: size))
+        }
+    }
+}
+
+/// Windows' four panes. SF Symbols has no such symbol, so it is drawn here.
+struct WindowsLogo: Shape {
+    func path(in rect: CGRect) -> Path {
+        let side = min(rect.width, rect.height), gap = side * 0.05, pane = (side - gap) / 2
+        var path = Path()
+        for x in [0, pane + gap] {
+            for y in [0, pane + gap] { path.addRect(CGRect(x: rect.midX - side / 2 + x, y: rect.midY - side / 2 + y, width: pane, height: pane)) }
+        }
+        return path
     }
 }
 
