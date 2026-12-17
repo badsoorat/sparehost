@@ -466,7 +466,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             return front != nil
         case #selector(pressKey(_:)): return frontName.flatMap { library.runtimes[$0] } != nil
         case #selector(toggleClipboard(_:)):
-            let clipboard = frontName.flatMap { library.runtimes[$0]?.clipboard }
+            let clipboard = frontName.flatMap { library.running($0)?.clipboard }
             item.state = clipboard?.on == true ? .on : .off
             return clipboard != nil
         case #selector(openMachine(_:)):
@@ -527,7 +527,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         front?.bar.press(key)
     }
     @objc func toggleClipboard(_ sender: Any?) {
-        guard let name = frontName, let sync = library.runtimes[name]?.clipboard else { return }
+        guard let name = frontName, let sync = library.running(name)?.clipboard else { return }
         sync.setOn(!sync.on)
         SparehostPrefs.set(sync.on, vm: name, "syncClipboard")
         front?.refresh()

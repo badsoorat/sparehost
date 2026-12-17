@@ -65,21 +65,8 @@ final class SocketLink: @unchecked Sendable {
 
     /// Connects, or nil when nothing listens there (yet). `onData` gets an empty Data when the other side closes.
     init?(path: String, queue: DispatchQueue, onData: @escaping (Data) -> Void) {
-        guard SocketPath.fits(path) else { return nil }
-        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        let fd = Self.connected(to: path)
         guard fd >= 0 else { return nil }
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path.utf8) }
-        let connected = withUnsafePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
-        }
-        guard connected == 0 else { Darwin.close(fd); return nil }
-        var on: Int32 = 1
-        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-        var room: Int32 = 1_048_576
-        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &room, socklen_t(MemoryLayout<Int32>.size))
-        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         self.fd = fd
         reading = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         var buffer = [UInt8](repeating: 0, count: 1_048_576)
@@ -92,6 +79,26 @@ final class SocketLink: @unchecked Sendable {
         let writing = self.writing
         reading.setCancelHandler { writing.async { Darwin.close(fd) } }
         reading.resume()
+    }
+
+    /// A socket connected to `path`, or -1.
+    static func connected(to path: String) -> Int32 {
+        guard SocketPath.fits(path) else { return -1 }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return -1 }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path.utf8) }
+        let connected = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        guard connected == 0 else { Darwin.close(fd); return -1 }
+        var on: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        var room: Int32 = 1_048_576
+        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &room, socklen_t(MemoryLayout<Int32>.size))
+        return fd
     }
 
     func send(_ data: Data) {
@@ -126,6 +133,7 @@ final class QEMUProcess: @unchecked Sendable {
     private let sockets: URL
     let screenPath: String
     let linePath: String
+    let clipboardPath: String
     private let controlPath: String
     private let queue = DispatchQueue(label: "sparehost.qemu")
     private var link: SocketLink?
@@ -140,6 +148,8 @@ final class QEMUProcess: @unchecked Sendable {
     var onExit: (() -> Void)?
     /// On QEMU's own queue: Sparehost Companion in Windows took its end of the line, or let go of it.
     var onCompanion: ((Bool) -> Void)?
+    /// The same for Sync clipboard's line.
+    var onClipboard: ((Bool) -> Void)?
 
     /// `lock`: an open, locked runtime.lock; QEMU gets its own hold of it.
     init(machine: Machine, directory: URL, mode: QEMUCommand.Mode, sound: Bool, lock: Int32) throws {
@@ -152,10 +162,11 @@ final class QEMUProcess: @unchecked Sendable {
         controlPath = base.appendingPathComponent("control").path
         screenPath = base.appendingPathComponent("screen").path
         linePath = base.appendingPathComponent("line").path
+        clipboardPath = base.appendingPathComponent("clip").path
         try WindowsEngine.prepareFirmware(in: directory)
         try FileManager.default.createDirectory(at: sockets, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let command = QEMUCommand(machine: machine, mode: mode, share: engine.appendingPathComponent("share").path,
-                                  control: controlPath, screen: screenPath, line: linePath, sound: sound)
+                                  control: controlPath, screen: screenPath, line: linePath, clipboard: clipboardPath, sound: sound)
         process.executableURL = WindowsEngine.program
         process.arguments = command.arguments
         process.currentDirectoryURL = directory
@@ -198,7 +209,9 @@ final class QEMUProcess: @unchecked Sendable {
             case .reply(let id?, let values): waiting.removeValue(forKey: id)?.resume(returning: values)
             case .failure(let id?, let message): waiting.removeValue(forKey: id)?.resume(throwing: Failure(message))
             case .event("SHUTDOWN", let values): shutdownReason = values["reason"]
-            case .event("VSERPORT_CHANGE", let values) where values["id"] == WindowsCompanionLine.id: onCompanion?(values["open"] == "true")
+            case .event("VSERPORT_CHANGE", let values):
+                if values["id"] == WindowsCompanionLine.id { onCompanion?(values["open"] == "true") }
+                if values["id"] == WindowsClipboard.id { onClipboard?(values["open"] == "true") }
             default: break
             }
         }
@@ -249,7 +262,7 @@ final class QEMUProcess: @unchecked Sendable {
         link?.close(); link = nil
         clean()
         onExit?(); onExit = nil
-        onCompanion = nil
+        onCompanion = nil; onClipboard = nil
         exits.forEach { $0.resume() }
         exits = []
     }

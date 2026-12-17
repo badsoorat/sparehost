@@ -1,5 +1,6 @@
 import AppKit
 import TerminalMacCore
+import ClipboardSync
 import Darwin
 
 /// What the windows, Home, the menus and Quit need from a machine running in this process, macOS or Windows.
@@ -13,6 +14,8 @@ protocol RunningMachine: AnyObject {
     var stopDeadline: Date? { get set }
     var stateName: String { get }
     var libraryState: MachineLibrary.State { get }
+    /// Sync clipboard's end on this Mac.
+    var clipboard: ClipboardSync? { get }
     /// Its live screen, one view for as long as it runs.
     var screenView: NSView { get }
     /// A tab is about to stop showing it.
@@ -61,6 +64,9 @@ final class WindowsRuntime: RunningMachine {
     private let mailbox: Mailbox
     private let engine: QEMUProcess
     private let line = WindowsLine()
+    private(set) var clipboard: ClipboardSync?
+    private var clipboardLine: WindowsClipboardLine?
+    private var updating: Task<[String: String], Error>?
     private var lock: Int32
     private var loop: Task<Void, Never>?
     private var input: Task<Void, Never>?
@@ -96,15 +102,19 @@ final class WindowsRuntime: RunningMachine {
     func start() async throws {
         do {
             let line = self.line
-            engine.onCompanion = { [directory, name] open in
+            engine.onCompanion = { [weak self, directory, name] open in
                 line.portChanged(open: open)
                 guard open else { return }
                 Task { @MainActor in
-                    guard (try? await line.ask("state", timeout: 30)) != nil else { return }   // the firmware, not the Companion
+                    guard let state = try? await line.ask("state", timeout: 30) else { return }   // the firmware, not the Companion
                     FileManager.default.createFile(atPath: WindowsCompanionSetup.mark(directory).path, contents: nil, attributes: [.posixPermissions: 0o600])
                     NotificationCenter.default.post(name: MachineLibrary.changed, object: name)   // Settings shows its switches
+                    // One from before an update of Sparehost: replaced at once, as a virtual Mac's Companion does by itself.
+                    guard let self, Int(state["build"] ?? "") ?? 0 < WindowsCompanionLine.build else { return }
+                    do { _ = try await self.updateCompanion() } catch { self.log("companion: not updated: \(error.localizedDescription)") }
                 }
             }
+            engine.onClipboard = { [weak self] open in if !open { Task { @MainActor in self?.clipboard?.dropLine() } } }
             try await engine.start()
             line.connect(engine.linePath)
             engine.onExit = { [weak self] in Task { @MainActor in self?.finish() } }
@@ -123,6 +133,7 @@ final class WindowsRuntime: RunningMachine {
         try? FileManager.default.removeItem(at: directory.appendingPathComponent(WindowsCompanionSetup.image))   // left when the power was cut while adding it
         _ = view   // takes the pictures from the first one, shown or not
         log("VM '\(machine.name)' is running (Windows, QEMU PID \(engine.pid)).")
+        startClipboard()
         loop = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled {
                 do { 
@@ -147,6 +158,19 @@ final class WindowsRuntime: RunningMachine {
                 }
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
+        }
+    }
+
+    /// Sync clipboard: the same code as a virtual Mac's, over this machine's own line.
+    private func startClipboard() {
+        let sync = ClipboardSync(side: .host, log: log)
+        sync.kinds = WindowsClipboard.kinds
+        sync.forgetful = true
+        clipboard = sync
+        sync.run()
+        if SparehostPrefs.bool(vm: machine.name, "syncClipboard", default: false) { sync.setOn(true) }
+        clipboardLine = WindowsClipboardLine(path: engine.clipboardPath) { fd, done in
+            Task { @MainActor [weak self] in if let sync = self?.clipboard { sync.attach(fd: fd, close: done) } else { done() } }
         }
     }
 
@@ -183,6 +207,8 @@ final class WindowsRuntime: RunningMachine {
         loop?.cancel(); loop = nil
         screen.close()
         line.close()
+        clipboardLine?.stop(); clipboardLine = nil
+        clipboard?.setOn(false); clipboard?.stop(); clipboard = nil
         if lock >= 0 { close(lock); lock = -1 }
         let error = engine.endError
         log(error.map { "The virtual machine stopped: \($0.localizedDescription)" } ?? "Windows shut down.")
@@ -195,19 +221,33 @@ final class WindowsRuntime: RunningMachine {
         switch arguments["verb"] ?? "" {
         case "state": return try await line.ask("state", timeout: 8)
         case "add": try await WindowsCompanionSetup.run(on: self, engine: engine, line: line); return [:]
-        case "update":
-            _ = try await line.ask("update", ["source": WindowsCompanionSetup.source().base64EncodedString()], timeout: 60)
-            for _ in 0..<60 {
-                try await Task.sleep(nanoseconds: 500_000_000)
-                if line.isOpen, let now = try? await line.ask("state", timeout: 8), Int(now["build"] ?? "") ?? 0 >= WindowsCompanionLine.build { return now }
-            }
-            throw Failure("Sparehost Companion in Windows didn't start again. Restart Windows, then try again.")
+        case "update": return try await updateCompanion()
         case let verb where ["passwordless", "awake"].contains(verb):
             let values = try await line.ask(verb, arguments, timeout: 55)
             log("companion: \(verb) \(values[verb] == "true" ? "on" : "off")")
             return values
         case let verb: throw Failure("Unknown companion action: \(verb)")
         }
+    }
+
+    /// Sends the newest Companion over the line and waits for it to answer. Asked twice, it is still one update.
+    private func updateCompanion() async throws -> [String: String] {
+        if let updating { return try await updating.value }
+        let line = line, log = log
+        let task = Task { @MainActor in
+            _ = try await line.ask("update", ["source": WindowsCompanionSetup.source().base64EncodedString()], timeout: 60)
+            for _ in 0..<60 {
+                try await Task.sleep(nanoseconds: 500_000_000)
+                if line.isOpen, let now = try? await line.ask("state", timeout: 8), Int(now["build"] ?? "") ?? 0 >= WindowsCompanionLine.build {
+                    log("companion: updated to build \(WindowsCompanionLine.build)")
+                    return now
+                }
+            }
+            throw Failure("Sparehost Companion in Windows didn't start again. Restart Windows, then try again.")
+        }
+        updating = task
+        defer { updating = nil }
+        return try await task.value
     }
 
     private func handle(_ request: Request) async {

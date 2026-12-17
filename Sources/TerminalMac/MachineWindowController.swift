@@ -254,11 +254,13 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         window.title = onHome ? "Home" : library.title(selected)
     }
 
-    /// Sync clipboard and ‹ › ▦ act on a virtual Mac: Home and a Windows machine have none, so they hide there.
+    /// The buttons act on a virtual Mac: they hide on Home, and a Windows machine has only Sync clipboard.
     private func refreshVMButtons() {
         guard #available(macOS 15.0, *) else { return }
         let vmItems = Set(bar.trailingItemIdentifiers).subtracting([.space, .flexibleSpace])
-        for item in window?.toolbar?.items ?? [] where vmItems.contains(item.itemIdentifier) { item.isHidden = onHome || library.isWindows(selected) }
+        for item in window?.toolbar?.items ?? [] where vmItems.contains(item.itemIdentifier) {
+            item.isHidden = onHome || (library.isWindows(selected) && item.itemIdentifier != WindowToolbar.clipboardItemID)
+        }
         for item in window?.toolbar?.items ?? [] where item.itemIdentifier == Self.newItemID { item.isHidden = !onHome }
     }
 
@@ -306,10 +308,10 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
             starting.remove(name)
             showSetupBanner(false)
             show(windows.view)
-            bar.retarget(view: nil, sharp: false, clipboard: nil, mic: nil, vmName: nil)
+            bar.retarget(view: nil, sharp: false, clipboard: toggle(for: windows), mic: nil, vmName: name)
             return
         }
-        bar.retarget(view: nil, sharp: false, clipboard: nil, mic: nil, vmName: library.isWindows(name) ? nil : name)
+        bar.retarget(view: nil, sharp: false, clipboard: nil, mic: nil, vmName: name)
         stoppedModel.title = library.title(name)
         let version = library.machine(name)?.versionTitle
         stoppedModel.busy = starting.contains(name)
@@ -462,11 +464,22 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
                                // Opens Sparehost Companion, or waits for an older one to update itself (build 7: the direct line).
                                openGuest: { done in Task { @MainActor in
                                    switch await GuestSwitches.ready(exchange, note: { _ in }) {
-                                   case .ready: done(.running)
-                                   case .notYet(let outcome): done(outcome)
-                                   case .failed: done(.failed)
+                                   case .ready: done(.running, nil)
+                                   case .notYet(let outcome): done(outcome, nil)
+                                   case .failed: done(.failed, nil)
                                    }
                                } })
+    }
+
+    private func toggle(for windows: WindowsRuntime) -> ClipboardToggle? {
+        guard let sync = windows.clipboard else { return nil }
+        let exchange = windows.exchange, directory = windows.directory
+        return ClipboardToggle(isOn: { sync.on }, set: { sync.setOn($0) }, guestThere: { sync.otherSideThere },
+                               openGuest: { done in Task { @MainActor in
+                                   if case .failed(let why) = await GuestSwitches.ready(exchange, note: { _ in }) { done(.failed, why) } else { done(.running, nil) }
+                               } },
+                               // Once it is in Windows it comes by itself, when someone signs in.
+                               mayOpen: { !WindowsCompanionSetup.isIn(directory) }, isWindows: true)
     }
 
     /// Mute microphone (1.1.4.1): nil when it started without a microphone (the button dims).

@@ -47,6 +47,11 @@ func check(_ ok: Bool, _ what: String) { checks += 1; if !ok { failures.append(w
     }
     check(all, "ten different copies from this Mac all reach the virtual Mac, in turn")
 
+    hostBoard.clearContents()
+    _ = waitFor(1) { false }
+    hostBoard.writeObjects(["filled late" as NSString])
+    check(waitFor { guestBoard.string(forType: .string) == "filled late" }, "a clipboard filled a moment after it was cleared crosses")
+
     // 3. The other way.
     all = true
     for i in 1...5 {
@@ -120,6 +125,15 @@ func check(_ ok: Bool, _ what: String) { checks += 1; if !ok { failures.append(w
     // 8. A hostile path from the other side is refused.
     check(ClipFiles.safeComponents("../../evil") == nil, "a path that climbs out is refused")
 
+    let twin = source.appendingPathComponent("other/Report.pdf")
+    try! FileManager.default.createDirectory(at: twin.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try! Data("the other report".utf8).write(to: twin)
+    hostBoard.clearContents(); hostBoard.writeObjects([single as NSURL, twin as NSURL])
+    check(waitFor { guestBoard.pasteboardItems?.last?.string(forType: .string) == "Report 2.pdf" }, "two copied files with one name get two names")
+    let twins = (guestBoard.pasteboardItems ?? []).compactMap { $0.string(forType: .fileURL) }.compactMap { URL(string: $0) }
+    check(twins.count == 2 && (try? Data(contentsOf: twins[1])) == Data("the other report".utf8), "and both arrive")
+    copy("x", to: hostBoard)
+
     // 9. Off again: copies stop, and the files waiting in the cache are deleted.
     host.setOn(false)
     _ = waitFor(1) { false }
@@ -133,6 +147,64 @@ func check(_ ok: Bool, _ what: String) { checks += 1; if !ok { failures.append(w
     guest.stop()
     check(waitFor { !host.otherSideThere }, "when the Companion quits, Sparehost sees it gone")
     host.stop()
+
+    // 11. Harmful software in the virtual machine, speaking on the line itself.
+    let badBoard = NSPasteboard(name: .init("sparehost-e2e-bad-\(UUID().uuidString)"))
+    let mac = ClipboardSync(side: .host, pasteboard: badBoard, log: { logs.append("mac   " + $0) })
+    mac.forgetful = true
+    func join(_ heard: @escaping ([String: Any]) -> Void) -> Line {
+        precondition(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
+        mac.attach(fd: fds[0])
+        return Line(fd: fds[1], onMessage: heard, onClose: {})
+    }
+    var fetches: [String] = [], files = 0, texts = 0
+    let hear: ([String: Any]) -> Void = { message in
+        if message["t"] as? String == "fetch" { fetches.append(message["id"] as? String ?? "") }
+        if message["t"] as? String == "files" { files += 1 }
+        if message["t"] as? String == "clip" { texts += 1 }
+    }
+    var bad = join(hear)
+    mac.run(); copy("mine", to: badBoard); mac.setOn(true)
+    check(waitFor { texts == 1 }, "a copy reaches it")
+    let count = badBoard.changeCount
+    bad.send(["t": "files", "id": "../../escape", "items": [["name": "evil.txt", "dir": false, "size": 1]], "total": 1])
+    bad.send(["t": "clip", "items": [["public.file-url": Data("file:///etc/hosts".utf8)]]])
+    _ = waitFor(1) { false }
+    check(badBoard.changeCount == count, "a copy whose id leads out of the cache, and one that only names a file here, are refused")
+    bad.send(["t": "clip", "items": [["public.file-url": Data("file:///etc/hosts".utf8), "public.utf8-plain-text": Data("hello".utf8)]]])
+    check(waitFor { badBoard.string(forType: .string) == "hello" } && badBoard.pasteboardItems?.first?.types.contains(.fileURL) == false, "a file's address is taken out of a copy")
+    mac.setOn(false); mac.setOn(true)
+    _ = waitFor(1) { false }
+    check(files == 0, "and that file is never offered back")
+    for (name, mtime) in [("a", 1e300), ("b", Double.nan), ("c", -Double.infinity)] {
+        let id = UUID().uuidString
+        bad.send(["t": "files", "id": id, "items": [["name": name, "dir": false, "size": 1]], "total": 1])
+        _ = waitFor { badBoard.string(forType: .string) == name }
+        // The paste waits on this thread: the pieces are on their way before it asks.
+        let line = bad
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) {
+            line.send(["t": "file", "id": id, "kind": "file", "path": name, "data": Data([1]), "first": true, "last": true, "mode": 0o644, "mtime": mtime])
+            line.send(["t": "done", "id": id])
+        }
+        check(badBoard.pasteboardItems?.first?.string(forType: .fileURL) != nil, "a file with an impossible date (\(mtime)) arrives, and Sparehost lives")
+    }
+
+    // 12. A helper that starts afresh (Windows restarted) gets this Mac's last copy again, and never its own.
+    copy("still mine", to: badBoard); texts = 0
+    _ = waitFor { texts == 1 }
+    bad.close(); _ = waitFor(0.5) { false }
+    texts = 0; bad = join(hear)
+    check(waitFor { texts == 1 }, "a new line gets this Mac's copy again")
+    bad.send(["t": "clip", "items": [["public.utf8-plain-text": Data("theirs".utf8)]]])
+    _ = waitFor { badBoard.string(forType: .string) == "theirs" }
+    bad.close(); _ = waitFor(0.5) { false }
+    texts = 0; bad = join(hear)
+    _ = waitFor(1) { false }
+    check(texts == 0, "but not its own copy")
+    _ = waitFor(11) { false }
+    check(bad.isOpen, "and quiet isn't taken for gone")
+    bad.send(["t": "ping"]); mac.stop()
+    badBoard.releaseGlobally()
 
     hostBoard.releaseGlobally(); guestBoard.releaseGlobally()
     print("--- log (no contents, only sizes) ---"); logs.forEach { print($0) }

@@ -11,20 +11,20 @@ touching your own desktop.
 
 - **As many virtual machines as your disk holds.** Home shows each one as a card with its last screen, its size and
   whether it runs; open one and it runs in a tab. Pick any macOS from 12 Monterey to the newest your Mac runs;
-  Sparehost downloads it from Apple and sizes memory, cores and disk for it. Apple lets a Mac run two macOS virtual
+  Sparehost downloads it from Apple and sizes memory, cores and disk for it; change the memory later in Settings. Apple lets a Mac run two macOS virtual
   machines at once: start a third and Sparehost asks which one to shut down, then starts it.
 - **Windows 11, too.** Choose Windows 11 in New Virtual Machine, pick your language on Microsoft's own download page (it
   opens inside Sparehost) and click their Download button. Sparehost downloads it, checks it against Microsoft's
   checksum and installs it with no window, about half an hour after the download. Windows needs your own licence. Windows
   machines don't count toward Apple's two. They start straight to the desktop with no password, stay awake, and wait
-  for you to install updates; Settings has a switch for the password and one for staying awake. Not there yet: the shared
-  clipboard, the microphone and camera, shared folders, and a screen that follows the window's size.
+  for you to install updates; Settings has switches for the clipboard, the password and staying awake. Not there yet: the
+  microphone and camera, shared folders, and a screen that follows the window's size.
 - **Set it up for me:** a new virtual Mac can be ready with nobody at it. Sparehost answers macOS's setup screens
   itself, with no window (English, your Mac's region, no Apple Account), then makes it passwordless and keeps it
   awake. A switch in New Virtual Machine, or `sparehost setup NAME`.
 - **A toolbar outside the virtual Mac:** move between its desktops, open Mission Control, sync the clipboard.
 - **Tabs that behave like tabs:** drag one out to see both side by side, merge them back, close one to shut it down.
-- **Sync clipboard** between your Mac and a virtual Mac, both ways: everything on the clipboard, text, links, formatted text, images, and copied files and folders. Copies go over a direct line that joins Sparehost and that one virtual Mac only: no network, no shared files.
+- **Sync clipboard** between your Mac and a virtual Mac or Windows, both ways: text, links, formatted text, images, and copied files and folders. Copies go over a direct line that joins Sparehost and that one virtual machine only: no network, no shared files.
 - **Switches that change the virtual Mac's own settings:** make it passwordless (no macOS password, logs in by
   itself), keep it unlocked (no password after sleep), keep it awake (no sleep, no screen saver).
 - **For AI agents:** the `sparehost` command and an MCP server take screenshots, click, type and press keys inside

@@ -60,6 +60,14 @@ public final class ClipboardSync {
     var timer: Timer?
     /// Host: the toggle. Guest: whether Sparehost is there with sync on.
     public private(set) var on = false
+    /// Which of an item's kinds to read and send; all of them between two Macs. Windows uses a few (WindowsClipboard).
+    public var kinds: ([String]) -> [String] = { $0 }
+    /// Windows: its helper forgets everything when the line ends (a restart, another person signing in), and says by itself
+    /// when it goes. So quiet is never taken for gone (a pause, this Mac asleep), and a new line gets this Mac's copy again.
+    public var forgetful = false
+    /// What is on the clipboard now was copied on this side.
+    var copiedHere = false
+    private var emptyLooks = 0
     /// Host: the companion's build, from its hello.
     public private(set) var otherBuild: Int?
 
@@ -131,12 +139,16 @@ public final class ClipboardSync {
     public func attach(fd: Int32, close: (() -> Void)? = nil) {
         open(makeLine(fd: fd, close: close))
         if side == .host {
+            if forgetful, copiedHere { handled = -1 }
             line?.send(["t": "state", "on": on])
             log("clipboard: Sparehost Companion is on the line")
         } else {
             line?.send(["t": "hello", "build": build])
         }
     }
+
+    /// Host: the other end of the line has gone, though the line itself still stands (a Windows machine's port).
+    public func dropLine() { line?.close() }
 
     /// Host and guest: the clock that watches this Mac's clipboard and the line. Host: from the virtual Mac's start.
     /// Guest: from the companion's launch, connecting to Sparehost and trying again every 2 seconds.
@@ -199,7 +211,7 @@ public final class ClipboardSync {
         if side == .guest { connectIfNeeded(now) }
         guard let line, line.isOpen else { return }
         if now.timeIntervalSince(lastPing) >= 1 { lastPing = now; line.send(["t": "ping"]) }
-        if now.timeIntervalSince(line.lastHeard) > Self.dropAfter && !sender.busy {
+        if !forgetful, now.timeIntervalSince(line.lastHeard) > Self.dropAfter, !sender.busy {
             log("clipboard: nothing heard on the line for \(Int(Self.dropAfter)) s; closing it")
             line.close(); return
         }
@@ -216,11 +228,16 @@ public final class ClipboardSync {
         guard on else { return }
         // A new copy here: send it while the other side is there (else wait; it goes as soon as the other side is).
         let change = pasteboard.changeCount
-        guard change != handled, line.isOpen else { return }
+        guard change != handled, line.isOpen, !forgetful || otherSideThere else { return }
+        // Empty: an app clears the clipboard, then fills it, and this look may have come in between. The filling isn't a new
+        // change, so look again for 5 seconds before calling it empty (2026-12-18).
+        if pasteboard.pasteboardItems?.isEmpty ?? true, emptyLooks < 20 { emptyLooks += 1; return }
+        emptyLooks = 0
         handled = change
         // Our own promise of the other side's files: nothing to send back.
         if pasteboard.pasteboardItems?.first?.string(forType: FileReceiver.marker) != nil { return }
-        switch Self.snapshot(pasteboard) {
+        copiedHere = true
+        switch Self.snapshot(pasteboard, kinds: kinds) {
         case .skip(let why):
             log("clipboard: not sent (\(why))")
         case .files(let urls):
@@ -256,12 +273,15 @@ public final class ClipboardSync {
             tick()
         case "clip":
             // Only while sync is on: on the host the toggle, on the guest what Sparehost last said.
-            guard side == .host ? on : hostOn, let items = message["items"] as? [[String: Data]], !items.isEmpty else { return }
+            // A kind that points at a file is refused: the next copy from here would otherwise offer that file as ours.
+            guard side == .host ? on : hostOn, let sent = message["items"] as? [[String: Data]] else { return }
+            let items = sent.map { item in item.filter { !ClipFiles.namesFiles($0.key, $0.value) } }.filter { !$0.isEmpty }
+            guard !items.isEmpty else { return }
             Self.write(items, to: pasteboard)
-            handled = pasteboard.changeCount
+            handled = pasteboard.changeCount; copiedHere = false
             log("clipboard: received \(Self.describe(items))")
         case "files":
-            guard side == .host ? on : hostOn, let id = message["id"] as? String,
+            guard side == .host ? on : hostOn, let id = message["id"] as? String, ClipFiles.isID(id),
                   let list = message["items"] as? [[String: Any]] else { return }
             // Each name must be a plain name (ClipFiles); the files themselves come at the paste.
             let names = list.compactMap { $0["name"] as? String }.filter { ClipFiles.safeComponents($0)?.count == 1 }
@@ -269,7 +289,7 @@ public final class ClipboardSync {
             let total = (message["total"] as? NSNumber)?.int64Value ?? 0
             pasteboard.clearContents()
             pasteboard.writeObjects(receiver.items(for: id, names: names, total: total))
-            handled = pasteboard.changeCount
+            handled = pasteboard.changeCount; copiedHere = false
             log("clipboard: received a list of \(names.count) copied item\(names.count == 1 ? "" : "s"), \(ByteCountFormatter.string(fromByteCount: total, countStyle: .file)); they cross when pasted")
         default:
             break
@@ -316,7 +336,7 @@ public final class ClipboardSync {
     public enum Snapshot: Equatable { case items([[String: Data]]), files([URL]), skip(String) }
 
     /// Everything on the clipboard: copied files (as their places on disk), or every item and every type.
-    public static func snapshot(_ pasteboard: NSPasteboard) -> Snapshot {
+    public static func snapshot(_ pasteboard: NSPasteboard, kinds: ([String]) -> [String] = { $0 }) -> Snapshot {
         guard let items = pasteboard.pasteboardItems, !items.isEmpty else { return .skip("the clipboard is empty") }
         if items.contains(where: { $0.types.contains { $0.rawValue == fileURL } }) {
             let urls = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
@@ -326,7 +346,7 @@ public final class ClipboardSync {
         var total = 0
         for item in items {
             var types: [String: Data] = [:]
-            for type in item.types {
+            for type in kinds(item.types.map(\.rawValue)).map(NSPasteboard.PasteboardType.init(rawValue:)) {
                 guard let data = item.data(forType: type) else { continue }
                 total += data.count
                 if total > limit { return .skip("over 512 MB; copy it as a file instead") }

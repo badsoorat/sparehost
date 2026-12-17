@@ -29,6 +29,19 @@ final class ResourcePlanTests: XCTestCase {
         XCTAssertEqual([measured.memoryGiB, measured.cores], [5, 3], "the app can pass measured sizes")
     }
 
+    func testChangingMemoryLater() {
+        func host(_ size: Int64) -> UInt64 { UInt64(size * gib) }
+        XCTAssertEqual(ResourcePlan.memoryChoices(hostMemoryBytes: host(16), current: 4), [4, 6, 8, 10, 12])
+        XCTAssertEqual(ResourcePlan.memoryChoices(hostMemoryBytes: host(16), current: 5), [4, 5, 6, 8, 10, 12], "the size it has is always there")
+        XCTAssertEqual(ResourcePlan.memoryChoices(hostMemoryBytes: host(8), current: 4), [4])
+        XCTAssertEqual(ResourcePlan.memoryRange(hostMemoryBytes: host(36)), 4...32)
+        XCTAssertEqual(ResourcePlan.recommendedMemory(.windows, major: 11, hostMemoryBytes: host(16)), 8)
+        XCTAssertEqual(ResourcePlan.recommendedMemory(.macOS, major: 26, hostMemoryBytes: host(16)), 6)
+        XCTAssertEqual(ResourcePlan.recommendedMemory(.macOS, major: nil, hostMemoryBytes: host(8)), 4)
+        XCTAssertNil(ResourcePlan.memoryCaution(8, hostMemoryBytes: host(16)))
+        XCTAssertEqual(ResourcePlan.memoryCaution(12, hostMemoryBytes: host(16)), "This Mac keeps 4 GB for itself, so it may slow down while this runs.")
+    }
+
     func testCoresNeverMoreThanHalfTheHostUnlessTheImageNeedsMore() {
         XCTAssertEqual(plan(cores: 4, major: 15).cores, 2)
         XCTAssertEqual(plan(cores: 5, major: 26).cores, 2)

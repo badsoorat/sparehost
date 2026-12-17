@@ -261,7 +261,7 @@ final class MachineSettingsModel: ObservableObject {
     @Published var title = ""
     @Published var version: String?
     @Published var isOn = false
-    /// A Windows machine has two of the inside switches, Sound and its sizes.
+    /// A Windows machine has Sync clipboard, two of the inside switches, Sound and its sizes.
     @Published var isWindows = false
     @Published var syncClipboard = false
     /// 1.1.4: this Mac's speakers and microphone, read when it starts.
@@ -273,7 +273,10 @@ final class MachineSettingsModel: ObservableObject {
     /// macOS doesn't let Sparehost use this Mac's camera, and this virtual Mac has one.
     @Published var cameraBlocked = false
     @Published var sharp = true
-    @Published var memory = ""
+    @Published var memory = 4
+    @Published var memoryChoices: [Int] = []
+    @Published var recommendedMemory = 0
+    @Published var isInstalled = true
     @Published var cores = ""
     @Published var disk = ""
     /// The three switches Sparehost Companion changes inside the virtual Mac (GuestSwitches), as it last said.
@@ -301,7 +304,11 @@ final class MachineSettingsModel: ObservableObject {
         microphoneRefused = MicrophoneAccess.state == .refused
         if !isWindows { reloadCamera() }
         sharp = machine.displayScale == 2
-        memory = "\(machine.memoryGiB) GB"
+        let host = ProcessInfo.processInfo.physicalMemory
+        isInstalled = machine.installed
+        memory = machine.memoryGiB
+        memoryChoices = ResourcePlan.memoryChoices(hostMemoryBytes: host, current: memory)
+        recommendedMemory = ResourcePlan.recommendedMemory(machine.guest, major: machine.osVersion.flatMap { Int($0.split(separator: ".").first ?? "") }, hostMemoryBytes: host)
         cores = "\(machine.cpu)"
         disk = "Up to \(machine.diskGiB) GB"
         if working == nil { checkGuest() }
@@ -309,7 +316,7 @@ final class MachineSettingsModel: ObservableObject {
 
     func setSyncClipboard(_ on: Bool) {
         SparehostPrefs.set(on, vm: name, "syncClipboard")
-        library.runtimes[name]?.clipboard?.setOn(on)
+        library.running(name)?.clipboard?.setOn(on)
         syncClipboard = on
         MachineWindowController.containing(name)?.refresh()
     }
@@ -364,6 +371,18 @@ final class MachineSettingsModel: ObservableObject {
         try? library.store.save(machine)
         library.reload()
         sharp = on
+    }
+
+    /// Read when it starts, so a change made while it runs waits for the next start.
+    func setMemory(_ size: Int) {
+        guard let setting = try? SettingsCatalog.named("memory", scope: .machine) else { return }
+        do { try SettingsApply.apply(setting, machine: name, value: String(size), store: library.store) }
+        catch { if let window { NSAlert(error: error).beginSheetModal(for: window) } }
+        reload()
+    }
+    var memoryNote: String {
+        [isOn ? "Applies the next time it starts." : nil, ResourcePlan.memoryCaution(memory, hostMemoryBytes: ProcessInfo.processInfo.physicalMemory)]
+            .compactMap { $0 }.joined(separator: " ")
     }
 
     /// The switches show what the virtual Mac really is: its companion is asked.
@@ -519,10 +538,11 @@ struct MachinePane: View {
         if model.isWindows { windows } else { mac }
     }
 
-    /// A Windows machine's: two of the inside switches, Sound and its sizes.
+    /// A Windows machine's: Sync clipboard, two of the inside switches, Sound and its sizes.
     private var windows: some View {
         Form {
             Section {
+                clipboard("Copy on this Mac or in Windows, paste in the other.")
                 inside(GuestSwitches.onWindows)
             } footer: {
                 insideNote
@@ -538,6 +558,13 @@ struct MachinePane: View {
         .formStyle(.grouped)
         .toggleStyle(.switch)
         .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private func clipboard(_ detail: String) -> some View {
+        Toggle(isOn: Binding(get: { model.syncClipboard }, set: { model.setSyncClipboard($0) })) {
+            Text("Sync clipboard")
+            Text(detail)
+        }
     }
 
     /// The switches Sparehost Companion changes inside it.
@@ -558,21 +585,26 @@ struct MachinePane: View {
 
     private var sizes: some View {
         Section {
-            LabeledContent("Memory", value: model.memory)
+            Picker(selection: Binding(get: { model.memory }, set: { model.setMemory($0) })) {
+                ForEach(model.memoryChoices, id: \.self) { size in
+                    Text("\(size) GB" + (size == model.recommendedMemory ? " (recommended)" : "")).tag(size)
+                }
+            } label: {
+                Text("Memory")
+                if !model.memoryNote.isEmpty { Text(model.memoryNote) }
+            }
+            .disabled(!model.isInstalled)
             LabeledContent("Cores", value: model.cores)
             LabeledContent("Disk", value: model.disk)
         } footer: {
-            Text("Sparehost sized these for \(model.version ?? "its macOS") when it was made.").foregroundStyle(.secondary)
+            Text("Sparehost chose the cores and disk for \(model.version ?? "its macOS") when it was made.").foregroundStyle(.secondary)
         }
     }
 
     private var mac: some View {
         Form {
             Section {
-                Toggle(isOn: Binding(get: { model.syncClipboard }, set: { model.setSyncClipboard($0) })) {
-                    Text("Sync clipboard")
-                    Text("Copy on this Mac or the virtual Mac, paste on the other.")
-                }
+                clipboard("Copy on this Mac or the virtual Mac, paste on the other.")
                 inside(GuestSwitches.Name.allCases)
             } footer: {
                 insideNote

@@ -230,8 +230,30 @@ final class WindowsTests: XCTestCase {
     }
 
     func testAWindowsMachinesSettings() {
-        XCTAssertEqual(SettingsCatalog.machine(.windows).map(\.name), ["sound", "passwordless", "awake"])
-        XCTAssertTrue(SettingsCatalog.macOnly("unlocked").hasSuffix("A Windows machine has: awake, passwordless, sound."))
+        XCTAssertEqual(SettingsCatalog.machine(.windows).map(\.name), ["clipboard", "sound", "passwordless", "awake", "memory"])
+        XCTAssertTrue(SettingsCatalog.macOnly("unlocked").hasSuffix("A Windows machine has: awake, clipboard, memory, passwordless, sound."))
+    }
+
+    // MARK: Sync clipboard
+
+    func testWhatWindowsCanUseOfACopy() {
+        let text = "public.utf8-plain-text"
+        XCTAssertEqual(WindowsClipboard.kinds(of: ["NSStringPboardType", "public.html", text, "com.apple.webarchive"]), [text, "public.html"])
+        XCTAssertEqual(WindowsClipboard.kinds(of: ["public.url", "public.url-name"]), ["public.url"])
+        XCTAssertEqual(WindowsClipboard.kinds(of: ["public.tiff", "public.png", "public.url"]), ["public.url", "public.png"])
+        XCTAssertEqual(WindowsClipboard.kinds(of: ["public.tiff"]), ["public.tiff"])
+        XCTAssertEqual(WindowsClipboard.kinds(of: [text, "public.rtf", "public.tiff", "com.adobe.pdf"]), [text, "public.rtf"])   // Word's picture of the text
+        XCTAssertEqual(WindowsClipboard.kinds(of: [text, "org.nspasteboard.ConcealedType"]), [text, "org.nspasteboard.ConcealedType"])   // still marked as a password
+        XCTAssertEqual(WindowsClipboard.kinds(of: ["com.figma.own"]), [])
+    }
+
+    func testAMessageIsToldFromTheFirmwaresNoise() {
+        let frame = Line.frame(["t": "ping"])!
+        XCTAssertEqual(WindowsClipboard.start(frame.prefix(12)), .message)
+        XCTAssertEqual(WindowsClipboard.start(frame.dropFirst(4).prefix(12)), .noise)   // the middle of one
+        XCTAssertEqual(WindowsClipboard.start(frame.prefix(7)), .tooShort)
+        XCTAssertEqual(WindowsClipboard.start(Data("\u{1b}[2J\u{1b}[01;01H".utf8)), .noise)
+        XCTAssertEqual(WindowsClipboard.start(Data("BdsDxe: loading".utf8)), .noise)
     }
 
     // MARK: QEMU
@@ -239,7 +261,7 @@ final class WindowsTests: XCTestCase {
     func testTheCommand() {
         let machine = Machine(name: "w", cpu: 4, memoryGiB: 6, diskGiB: 64, width: 1440, height: 900, os: .windows)
         func line(_ mode: QEMUCommand.Mode) -> String {
-            QEMUCommand(machine: machine, mode: mode, share: "/a b/share", control: "/t/q", screen: "/t/v", line: "/t/l", sound: true).arguments.joined(separator: "|")
+            QEMUCommand(machine: machine, mode: mode, share: "/a b/share", control: "/t/q", screen: "/t/v", line: "/t/l", clipboard: "/t/c", sound: true).arguments.joined(separator: "|")
         }
         let run = line(.run), install = line(.install(disc: "/Volumes/x/a,b.iso"))
         XCTAssertTrue(run.contains("virtio-gpu-pci,xres=1440,yres=900"))
@@ -255,10 +277,13 @@ final class WindowsTests: XCTestCase {
         let port = "virtserialport,bus=line.0,chardev=companion,name=com.sparehost.0,id=companion"
         XCTAssertTrue(run.range(of: "virtio-net-pci")!.lowerBound < run.range(of: "virtio-serial-pci")!.lowerBound)
         XCTAssertTrue(run.contains("unix") && run.contains("path=/t/l,server=on,wait=off") && run.contains(port))
+        // Sync clipboard's own port, on the same device: an installed Windows sees no new hardware.
+        XCTAssertTrue(run.contains("path=/t/c,server=on,wait=off") && run.contains("virtserialport,bus=line.0,chardev=clipboard,name=com.sparehost.clipboard,id=clipboard"))
+        XCTAssertEqual(run.components(separatedBy: "virtio-serial-pci").count, 2)
         XCTAssertTrue(line(.firstStart).contains(port) && !install.contains("virtio-serial"))
         XCTAssertTrue(line(.firstStart).contains("answers.img") && !line(.firstStart).contains("ramfb"))
         var offline = machine; offline.network = false
-        XCTAssertTrue(QEMUCommand(machine: offline, mode: .run, share: "s", control: "c", screen: "v", line: "l", sound: false).arguments.contains("-nic"))
+        XCTAssertTrue(QEMUCommand(machine: offline, mode: .run, share: "s", control: "c", screen: "v", line: "l", clipboard: "p", sound: false).arguments.contains("-nic"))
     }
 
     func testControlMessages() {

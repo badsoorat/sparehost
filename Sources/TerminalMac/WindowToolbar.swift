@@ -102,8 +102,11 @@ struct ClipboardToggle {
     let set: (Bool) -> Void
     /// Whether Sparehost Companion runs inside the virtual Mac (its counter moves).
     let guestThere: () -> Bool
-    /// Opens Sparehost Companion inside the virtual Mac by itself (Companion.open); answers how it went.
-    var openGuest: (@escaping (Companion.Outcome) -> Void) -> Void = { $0(.failed) }
+    /// Opens Sparehost Companion inside the virtual Mac by itself (Companion.open); answers how it went, and why not.
+    var openGuest: (@escaping (Companion.Outcome, String?) -> Void) -> Void = { $0(.failed, nil) }
+    /// Whether opening it is for Sparehost to do now, or it comes by itself.
+    var mayOpen: () -> Bool = { true }
+    var isWindows = false
 }
 
 // MARK: - Mute microphone's toggle
@@ -467,7 +470,11 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     }
 
     private func clipboardTip(on: Bool) -> String {
-        guard on else { return "Sync clipboard: off. Click to share the clipboard with the virtual Mac." }
+        let windows = clipboard?.isWindows == true
+        guard on else { return "Sync clipboard: off. Click to share the clipboard with \(windows ? "Windows" : "the virtual Mac")." }
+        if windows, let clipboard, !clipboard.guestThere() {
+            return clipboard.mayOpen() ? "Sync clipboard: on, adding Sparehost Companion to Windows" : "Sync clipboard: on. It starts once Windows shows its desktop (sign in there)."
+        }
         if clipboard?.guestThere() == false {
             switch waitingFor {
             case .loginScreen?: return "Sync clipboard: on. It starts once the virtual Mac shows its desktop (log in there)."
@@ -476,7 +483,7 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
             }
         }
         waitingFor = nil
-        return "Sync clipboard: on. Anything you copy on either Mac can be pasted on the other."
+        return "Sync clipboard: on. Anything you copy on " + (windows ? "this Mac or in Windows can be pasted in the other." : "either Mac can be pasted on the other.")
     }
 
     @objc private func clipboardPressed(_ sender: NSToolbarItemGroup) {
@@ -508,15 +515,15 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
             setupShown = false
             interruptedTries = 0
             clipboardOnSince = Date()
-        } else if companionWasThere, on {
+        } else if companionWasThere, on, clipboard.mayOpen() {
             stderr("toolbar: Sparehost Companion stopped answering; opening it again if it doesn't come back in 4 seconds")
         }
         companionWasThere = there
-        guard on, !setupShown, let since = clipboardOnSince, Date().timeIntervalSince(since) > 4, !clipboard.guestThere(),
+        guard on, !setupShown, let since = clipboardOnSince, Date().timeIntervalSince(since) > 4, !clipboard.guestThere(), clipboard.mayOpen(),
               let window, window.isVisible, window.attachedSheet == nil else { return }
         setupShown = true
-        if waitingFor == nil { stderr("toolbar: Sync clipboard is on, Sparehost Companion not running in the virtual Mac yet; opening it") }
-        clipboard.openGuest { [weak self] outcome in
+        if waitingFor == nil { stderr("toolbar: Sync clipboard is on, Sparehost Companion not running inside yet; opening it") }
+        clipboard.openGuest { [weak self] outcome, why in
             guard let self else { return }
             if outcome == .loginScreen || outcome == .unseen {
                 if self.waitingFor != outcome {
@@ -539,6 +546,15 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
             if outcome == .running { self.interruptedTries = 0 }
             guard outcome == .failed || outcome == .interrupted, let window = self.window, window.attachedSheet == nil else { return }
             let alert = NSAlert()
+            if clipboard.isWindows {
+                guard clipboard.isOn() else { return }
+                alert.messageText = "The clipboard isn't shared with Windows yet"
+                alert.informativeText = (why ?? "Sparehost couldn't add Sparehost Companion to Windows. Restart it, then try again.")
+                    .replacingOccurrences(of: ", then try again.", with: ", then turn Sync clipboard off and on.")
+                alert.addButton(withTitle: "OK")
+                alert.beginSheetModal(for: window)
+                return
+            }
             alert.messageText = "Open Sparehost Companion once"
             alert.informativeText = "Sparehost couldn't open it by itself. In the virtual Mac, open Finder, choose Go ▸ Go to Folder, type /Volumes/My Shared Files/tools and open Sparehost Companion. Syncing starts as soon as it runs; Sync clipboard stays on here."
             alert.addButton(withTitle: "OK")

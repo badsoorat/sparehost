@@ -53,6 +53,51 @@ final class WindowsLine: @unchecked Sendable {
     }
 }
 
+/// Sync clipboard's line into one running Windows, until ClipboardSync takes it: connected from the start, handed over when the
+/// first message arrives (the firmware makes noise on it at every start), and connected afresh whenever it ends.
+final class WindowsClipboardLine: @unchecked Sendable {
+    private let path: String
+    private let take: (Int32, @escaping () -> Void) -> Void
+    private let queue = DispatchQueue(label: "sparehost.windows.clipboard")
+    private var waiting: DispatchSourceRead?
+    private var over = false
+
+    /// `take`: gets the connected socket, and what to call once it is done with it.
+    init(path: String, take: @escaping (Int32, @escaping () -> Void) -> Void) {
+        self.path = path
+        self.take = take
+        queue.async { [self] in connect() }
+    }
+    func stop() { queue.async { [self] in over = true; waiting?.cancel() } }
+
+    private func connect(after seconds: Double) { queue.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.connect() } }
+    private func connect() {
+        guard !over, waiting == nil else { return }
+        let fd = SocketLink.connected(to: path)
+        guard fd >= 0 else { connect(after: 1); return }
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        var ready = false
+        source.setEventHandler { [weak self] in
+            var bytes = [UInt8](repeating: 0, count: 65536)
+            let count = recv(fd, &bytes, 12, MSG_PEEK)
+            guard count > 0 else { source.cancel(); return }
+            switch WindowsClipboard.start(Data(bytes[0..<count])) {
+            case .message: ready = true; source.cancel()
+            case .noise: _ = recv(fd, &bytes, bytes.count, 0)
+            case .tooShort: source.suspend(); self?.queue.asyncAfter(deadline: .now() + 0.1) { source.resume() }
+            }
+        }
+        source.setCancelHandler { [weak self] in
+            guard let self else { Darwin.close(fd); return }
+            waiting = nil
+            guard ready, !over else { Darwin.close(fd); connect(after: 1); return }
+            take(fd) { [weak self] in Darwin.close(fd); self?.connect(after: 0.2) }
+        }
+        waiting = source
+        source.resume()
+    }
+}
+
 /// Bringing the Companion into a Windows that has none, as a person would: a small disk, the Run box, and Yes to Windows'
 /// question. It types only once the Run box has really opened.
 @MainActor

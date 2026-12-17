@@ -13,7 +13,7 @@ for %%f in (FrameworkArm64 Framework64) do if not defined C if exist "%WINDIR%\M
 if not defined C goto failed
 if not exist "%H%" mkdir "%H%"
 sc stop SparehostCompanion >nul 2>&1
-"%C%" /nologo /codepage:65001 /target:exe /out:"%H%\new.exe" /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll "%D%\companion\SparehostCompanion.cs" >> "%L%" 2>&1
+"%C%" /nologo /codepage:65001 /target:exe /out:"%H%\new.exe" /r:System.ServiceProcess.dll /r:System.Web.Extensions.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll "%D%\companion\SparehostCompanion.cs" >> "%L%" 2>&1
 if not exist "%H%\new.exe" goto failed
 set STEP=starting Sparehost Companion
 rem A running copy can't be replaced, only renamed.
@@ -21,7 +21,7 @@ if exist "%H%\old.exe" del /f "%H%\old.exe" >> "%L%" 2>&1
 if exist "%H%\SparehostCompanion.exe" ren "%H%\SparehostCompanion.exe" old.exe >> "%L%" 2>&1
 ren "%H%\new.exe" SparehostCompanion.exe >> "%L%" 2>&1
 sc query SparehostCompanion >nul 2>&1 || sc create SparehostCompanion binPath= "\"%H%\SparehostCompanion.exe\"" start= auto DisplayName= "Sparehost Companion" >> "%L%" 2>&1
-sc description SparehostCompanion "Lets Sparehost on the Mac change this virtual machine's password and display settings." >nul
+sc description SparehostCompanion "Lets Sparehost on the Mac change this virtual machine's password and display settings, and share the clipboard." >nul
 sc failure SparehostCompanion reset= 60 actions= restart/1000/restart/1000/restart/5000 >> "%L%" 2>&1
 for /l %%i in (1,1,10) do (
   sc start SparehostCompanion >> "%L%" 2>&1

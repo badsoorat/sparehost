@@ -13,6 +13,8 @@ public struct SettingInfo: Equatable {
         case guest
         /// Sharp (2x) or standard (1x) screen: only while the virtual Mac is off.
         case screen
+        /// Its memory in whole GB (1.2.2), read when it starts.
+        case memory
         /// Changed while the virtual Mac runs, by the process that runs it (1.1.4.1: Mute microphone; 1.1.5: Share
         /// camera); back to off at every start.
         case live
@@ -21,8 +23,8 @@ public struct SettingInfo: Equatable {
     public let scope: Scope
     public let title: String
     public let kind: Kind
-    /// What `set` takes: on/off for switches, sharp/standard for the screen.
-    public var values: [String] { kind == .screen ? ["sharp", "standard"] : ["on", "off"] }
+    /// What `set` takes: on/off for switches, sharp/standard for the screen, a number of GB for the memory.
+    public var values: [String] { kind == .screen ? ["sharp", "standard"] : kind == .memory ? ["GB"] : ["on", "off"] }
 }
 
 public enum SettingsCatalog {
@@ -45,10 +47,11 @@ public enum SettingsCatalog {
         SettingInfo(name: "unlocked", scope: .machine, title: "Keep it unlocked", kind: .guest),
         SettingInfo(name: "awake", scope: .machine, title: "Keep it awake", kind: .guest),
         SettingInfo(name: "screen", scope: .machine, title: "Screen", kind: .screen),
+        SettingInfo(name: "memory", scope: .machine, title: "Memory", kind: .memory),
     ]
 
     /// What a Windows machine has of them; the others are not there for Windows yet, or are about macOS.
-    public static let onWindows: Set<String> = ["sound", "passwordless", "awake"]
+    public static let onWindows: Set<String> = ["clipboard", "sound", "passwordless", "awake", "memory"]
     public static func macOnly(_ name: String) -> String { "\(name) is only for a virtual Mac. A Windows machine has: \(onWindows.sorted().joined(separator: ", "))." }
     /// The settings a machine has.
     public static func machine(_ guest: GuestOS) -> [SettingInfo] {
@@ -62,7 +65,7 @@ public enum SettingsCatalog {
                                     : "Unknown setting '\(name)'. Settings: \(names)")
     }
 
-    /// on/off (also true/false, yes/no, 1/0) for a switch; sharp/standard for the screen. Returns the canonical value.
+    /// on/off (also true/false, yes/no, 1/0) for a switch; sharp/standard for the screen; a number for the memory. Returns the canonical value.
     public static func value(_ raw: String, for setting: SettingInfo) throws -> String {
         let word = raw.lowercased()
         if setting.kind == .screen {
@@ -71,6 +74,11 @@ public enum SettingsCatalog {
             case "standard", "1x": return "standard"
             default: throw Failure("\(setting.name) takes sharp or standard")
             }
+        }
+        if setting.kind == .memory {
+            let number = word.replacingOccurrences(of: "gb", with: "").trimmingCharacters(in: .whitespaces)
+            guard let gigabytes = Int(number), (1...1024).contains(gigabytes) else { throw Failure("\(setting.name) takes a whole number of GB, such as 8") }
+            return String(gigabytes)
         }
         switch word {
         case "on", "true", "yes", "1": return "on"

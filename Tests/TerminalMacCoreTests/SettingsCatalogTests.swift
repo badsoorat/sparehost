@@ -6,7 +6,7 @@ final class SettingsCatalogTests: XCTestCase {
         let app = SettingsCatalog.all.filter { $0.scope == .app }.map(\.name)
         let machine = SettingsCatalog.all.filter { $0.scope == .machine }.map(\.name)
         XCTAssertEqual(app, ["toolbar-in-full-screen", "ask-before-closing-tab", "check-updates", "install-updates"])
-        XCTAssertEqual(machine, ["clipboard", "sound", "microphone", "mute", "camera", "share-camera", "passwordless", "unlocked", "awake", "screen"])
+        XCTAssertEqual(machine, ["clipboard", "sound", "microphone", "mute", "camera", "share-camera", "passwordless", "unlocked", "awake", "screen", "memory"])
     }
 
     func testNamesAreUniqueWithinAScope() {
@@ -36,6 +36,11 @@ final class SettingsCatalogTests: XCTestCase {
         XCTAssertEqual(setting.kind, .live)
         XCTAssertEqual(setting.values, ["on", "off"])
         XCTAssertEqual(try SettingsCatalog.parseSet(["vm1", "mute", "yes"]).value, "on")
+    }
+
+    func testMemoryTakesWholeGigabytes() throws {
+        for word in ["8", "8GB", "8 gb"] { XCTAssertEqual(try SettingsCatalog.parseSet(["vm1", "memory", word]).value, "8") }
+        for word in ["on", "lots", "0", "-4", "6.5", "9999"] { XCTAssertThrowsError(try SettingsCatalog.parseSet(["vm1", "memory", word])) }
     }
 
     func testSetForSparehostItself() throws {

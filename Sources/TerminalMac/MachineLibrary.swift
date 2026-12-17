@@ -77,7 +77,7 @@ final class MachineLibrary {
     private(set) var machines: [Machine] = []
     private(set) var runtimes: [String: MachineRuntime] = [:]
     /// Windows machines running here, on QEMU (WindowsMachine.swift). `runtimes` stays macOS only: Apple's limit of two, the
-    /// clipboard, the microphone and the camera are about those.
+    /// microphone and the camera are about those.
     private(set) var windows: [String: WindowsRuntime] = [:]
     /// A machine running in this process, macOS or Windows.
     func running(_ name: String) -> RunningMachine? { runtimes[name] ?? windows[name] }

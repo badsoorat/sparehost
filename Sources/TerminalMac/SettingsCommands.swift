@@ -25,6 +25,9 @@ enum SettingsApply {
         case .screen:
             guard let machine, let loaded = try? store.load(machine) else { return nil }
             return loaded.displayScale == 2 ? "sharp" : "standard"
+        case .memory:
+            guard let machine, let loaded = try? store.load(machine) else { return nil }
+            return "\(loaded.memoryGiB) GB"
         case .guest:
             return nil
         case .live:
@@ -49,11 +52,11 @@ enum SettingsApply {
             SparehostPrefs.set(on, vm: machine, key)
             if key == "fullScreenBar" { WindowToolbar.applyFullScreenBar(changed: true) }
             if let machine {
-                if key == "syncClipboard", let runtime = MachineLibrary.shared.runtimes[machine] {
+                if key == "syncClipboard", let runtime = MachineLibrary.shared.running(machine) {
                     runtime.clipboard?.setOn(on)
-                    // Sync needs Sparehost Companion inside, at build 7 (the direct line): open or update it, as the
+                    // Sync needs Sparehost Companion inside, at build 7 (the direct line; 2 in Windows): open or update it, as the
                     // toolbar's switch does. Nothing to wait for here; the line comes up by itself.
-                    if on { let exchange = runtime.exchange; Task { @MainActor in _ = await GuestSwitches.ready(exchange, note: { _ in }) } }
+                    if on { let exchange = runtime.directory.appendingPathComponent("exchange"); Task { @MainActor in _ = await GuestSwitches.ready(exchange, note: { _ in }) } }
                 }
                 MachineWindowController.containing(machine)?.refresh()
             }
@@ -74,6 +77,17 @@ enum SettingsApply {
             }
             var loaded = try store.load(machine)
             loaded.scale = value == "sharp" ? 2 : 1
+            try store.save(loaded)
+            MachineLibrary.shared.reload()
+        case .memory:
+            guard let machine, let size = Int(value) else { throw Failure("memory belongs to a virtual machine") }
+            let range = ResourcePlan.memoryRange(hostMemoryBytes: ProcessInfo.processInfo.physicalMemory)
+            guard range.contains(size) else {
+                throw Failure("“\(machine)” can have \(range.lowerBound) to \(range.upperBound) GB on this Mac, which keeps 4 GB for itself.")
+            }
+            var loaded = try store.load(machine)
+            guard loaded.installed else { throw Failure("“\(machine)” is still being set up. Change its memory when that's done.") }
+            loaded.memoryGiB = size
             try store.save(loaded)
             MachineLibrary.shared.reload()
         case .guest:
@@ -184,7 +198,10 @@ extension CLI {
         }
         var out = ["setting": setting.name, "value": SettingsApply.current(setting, machine: machine, store: store) ?? value]
         if let machine { out["name"] = machine }
-        if setting.kind == .screen { out["note"] = "Applies the next time it starts." }
+        if setting.kind == .screen || setting.kind == .memory { out["note"] = "Applies the next time it starts." }
+        if setting.kind == .memory, let caution = Int(value).flatMap({ ResourcePlan.memoryCaution($0, hostMemoryBytes: ProcessInfo.processInfo.physicalMemory) }) {
+            out["note"]! += " " + caution
+        }
         if setting.name == "camera", value == "on", let machine {
             out["note"] = runtimeIsLocked(try store.directory(machine))
                 ? "It sets itself up now; camera-state in sparehost settings \(machine) says how far it is."

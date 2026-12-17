@@ -218,6 +218,26 @@ public struct ResourcePlan: Equatable, Sendable {
         return notes
     }
 
+    // MARK: Changing a machine's memory later (1.2.2)
+
+    /// What a machine may be given: at least what macOS and Windows 11 both ask for, and this Mac keeps 4 GB for itself.
+    public static func memoryRange(hostMemoryBytes: UInt64) -> ClosedRange<Int> { 4...max(4, Int(hostMemoryBytes / UInt64(bytesPerGiB)) - 4) }
+    /// The sizes Settings offers, with the one it has now whatever that is.
+    public static func memoryChoices(hostMemoryBytes: UInt64, current: Int) -> [Int] {
+        let range = memoryRange(hostMemoryBytes: hostMemoryBytes)
+        return Set([4, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64, 96, 128].filter(range.contains) + [current]).sorted()
+    }
+    /// What Sparehost would give it on this Mac, with nothing else running.
+    public static func recommendedMemory(_ guest: GuestOS, major: Int?, hostMemoryBytes: UInt64) -> Int {
+        ResourcePlan(hostMemoryBytes: hostMemoryBytes, hostCores: 8, major: major ?? (guest == .windows ? 11 : 26), minimumMemoryBytes: UInt64(4 * bytesPerGiB),
+                     minimumCores: 2, freeDiskBytes: 0, sizes: guest == .windows ? windowsSizes : startingSizes).memoryGiB
+    }
+    /// Said when a size leaves this Mac little; nil when it leaves enough.
+    public static func memoryCaution(_ memoryGiB: Int, hostMemoryBytes: UInt64) -> String? {
+        guard Double(memoryGiB) * Double(bytesPerGiB) > Double(hostMemoryBytes) * hostMemoryShare else { return nil }
+        return "This Mac keeps \(max(0, Int(hostMemoryBytes / UInt64(bytesPerGiB)) - memoryGiB)) GB for itself, so it may slow down while this runs."
+    }
+
     /// The table row for a major version: exact, else the nearest listed version below, else the lowest listed.
     public static func size(for major: Int, in sizes: [Int: Size] = startingSizes) -> Size {
         if let exact = sizes[major] { return exact }

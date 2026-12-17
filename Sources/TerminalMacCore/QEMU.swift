@@ -23,10 +23,13 @@ public struct QEMUCommand {
     public var screen: String
     /// The socket of the line to Sparehost Companion inside Windows.
     public var line: String
+    /// The socket of Sync clipboard's own line.
+    public var clipboard: String
     public var sound: Bool
 
-    public init(machine: Machine, mode: Mode, share: String, control: String, screen: String, line: String, sound: Bool) {
-        self.machine = machine; self.mode = mode; self.share = share; self.control = control; self.screen = screen; self.line = line; self.sound = sound
+    public init(machine: Machine, mode: Mode, share: String, control: String, screen: String, line: String, clipboard: String, sound: Bool) {
+        self.machine = machine; self.mode = mode; self.share = share; self.control = control; self.screen = screen; self.line = line
+        self.clipboard = clipboard; self.sound = sound
     }
 
     /// QEMU splits its options at commas; a comma in a path is written twice.
@@ -59,7 +62,9 @@ public struct QEMUCommand {
         if mode == .run || mode == .firstStart {
             // After every other PCI device: a Windows installed before 1.2.1 keeps its network card where it knows it.
             list += ["-chardev", "socket,id=\(WindowsCompanionLine.id),path=\(Self.escaped(line)),server=on,wait=off", "-device", "virtio-serial-pci,id=line",
-                     "-device", "virtserialport,bus=line.0,chardev=\(WindowsCompanionLine.id),name=\(WindowsCompanionLine.port),id=\(WindowsCompanionLine.id)"]
+                     "-device", "virtserialport,bus=line.0,chardev=\(WindowsCompanionLine.id),name=\(WindowsCompanionLine.port),id=\(WindowsCompanionLine.id)",
+                     "-chardev", "socket,id=\(WindowsClipboard.id),path=\(Self.escaped(clipboard)),server=on,wait=off",
+                     "-device", "virtserialport,bus=line.0,chardev=\(WindowsClipboard.id),name=\(WindowsClipboard.port),id=\(WindowsClipboard.id)"]
         }
         if mode == .run { list += ["-audiodev", sound ? "coreaudio,id=sound" : "none,id=sound", "-device", "usb-audio,bus=usb.0,audiodev=sound"] }
         // No wait after each key: by default QEMU rests 10 ms, holds about 340 key movements and silently drops the rest, so a

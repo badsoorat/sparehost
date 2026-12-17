@@ -5,7 +5,7 @@ import Foundation
 /// windows-companion/SparehostCompanion.cs, built inside Windows.
 public enum WindowsCompanionLine {
     /// The newest one this Sparehost knows: `Build` in SparehostCompanion.cs. An older one inside is replaced over the line.
-    public static let build = 1
+    public static let build = 2   // 2: Sync clipboard
     /// The serial port's name; QEMU's id for it, in its "the port was opened" event.
     public static let port = "com.sparehost.0", id = "companion"
 

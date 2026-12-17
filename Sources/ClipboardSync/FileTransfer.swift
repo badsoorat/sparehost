@@ -49,12 +49,12 @@ final class FileSender: @unchecked Sendable {
     static func manifest(_ urls: [URL]) -> (items: [[String: Any]], total: Int64) {
         var items: [[String: Any]] = []
         var total: Int64 = 0
-        for url in urls {
+        for (url, name) in zip(urls, ClipFiles.different(urls.map(\.lastPathComponent))) {
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { continue }
             let size = isDirectory.boolValue ? folderSize(url) : fileSize(url.path)
             total += size
-            items.append(["name": url.lastPathComponent, "dir": isDirectory.boolValue, "size": size])
+            items.append(["name": name, "dir": isDirectory.boolValue, "size": size])
         }
         return (items, total)
     }
@@ -90,8 +90,7 @@ final class FileSender: @unchecked Sendable {
             var files = 0
             var bytes: Int64 = 0
             do {
-                for url in urls {
-                    let name = url.lastPathComponent
+                for (url, name) in zip(urls, ClipFiles.different(urls.map(\.lastPathComponent))) {
                     var isDirectory: ObjCBool = false
                     guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
                         throw Failure("a copied file is gone")
@@ -166,6 +165,7 @@ final class FileReceiver: NSObject, NSPasteboardItemDataProvider, @unchecked Sen
     private var progress = Date()
     private var output: Int32 = -1
     private var outputPath = ""
+    private var received: Int64 = 0
 
     init(base: URL, wire: Wire, log: @escaping @Sendable (String) -> Void) {
         self.base = base
@@ -223,6 +223,7 @@ final class FileReceiver: NSObject, NSPasteboardItemDataProvider, @unchecked Sen
                                                             attributes: [.posixPermissions: 0o700])) != nil,
                   let line = wire.line, line.send(["t": "fetch", "id": id]) else { state = .failed; return nil }
             state = .fetching
+            received = 0
             progress = Date()
             log("clipboard: fetching \(expected.names.count) copied item\(expected.names.count == 1 ? "" : "s"), \(ByteCountFormatter.string(fromByteCount: expected.total, countStyle: .file))")
         }
@@ -290,6 +291,9 @@ final class FileReceiver: NSObject, NSPasteboardItemDataProvider, @unchecked Sen
                 guard output >= 0 else { return false }
             }
             guard output >= 0, outputPath == target.path else { return false }
+            // More than it said, and well over: the room on the disk was checked for what it said.
+            received += Int64(data.count)
+            guard let expected, received - expected.total < ClipFiles.spare / 2 else { return false }
             let written = data.withUnsafeBytes { bytes -> Bool in
                 var offset = 0
                 while offset < bytes.count {
@@ -303,7 +307,7 @@ final class FileReceiver: NSObject, NSPasteboardItemDataProvider, @unchecked Sen
             guard written else { return false }
             if message["last"] as? Bool == true {
                 fchmod(output, mode_t((message["mode"] as? Int ?? 0o644) & 0o777))
-                if let mtime = message["mtime"] as? Double {
+                if let mtime = message["mtime"] as? Double, mtime.isFinite, abs(mtime) < 1e11 {   // Int() stops the app on others
                     var times = [timeval(tv_sec: Int(mtime), tv_usec: 0), timeval(tv_sec: Int(mtime), tv_usec: 0)]
                     futimes(output, &times)
                 }
