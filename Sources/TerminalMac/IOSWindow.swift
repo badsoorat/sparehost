@@ -8,7 +8,8 @@ import TerminalMacCore
 // Lock, Screenshot. Pulled out on its own, the window becomes the phone, like iPhone Mirroring: at its true physical
 // size (as a real one would look held against the screen), just the screen with its own rounded corners, no title bar,
 // not stretchable; or full screen. The bar then shows only while the pointer is near the top, and the window is dragged
-// by it.
+// by it. In full screen it is a window like any other again: the bar stays at the top with Exit Full Screen, and the
+// Mac's toolbar and window buttons come back, so there is always a way out.
 
 @MainActor
 final class IOSBarModel: ObservableObject {
@@ -18,13 +19,14 @@ final class IOSBarModel: ObservableObject {
     @Published var made: Set<String> = []
     @Published var current = ""
     @Published var phoneWindow = false
+    @Published var fullScreen = false
     @Published var keepOnTop = false
     @Published var percent = 100
     var pick: (String) -> Void = { _ in }
     var home: () -> Void = {}
     var lock: () -> Void = {}
     var screenshot: () -> Void = {}
-    var fullScreen: () -> Void = {}
+    var toggleFullScreen: () -> Void = {}
     var setKeepOnTop: (Bool) -> Void = { _ in }
     var backIntoSparehost: () -> Void = {}
     var openMenu: () -> Void = {}
@@ -64,8 +66,14 @@ struct IOSBar: View {
             button("lock", "Lock") { model.lock() }
             button("camera", "Screenshot, saved to the Desktop") { model.screenshot() }
             if model.phoneWindow {
-                button(model.keepOnTop ? "pin.fill" : "pin", model.keepOnTop ? "Keep on Top is on" : "Keep on Top") { model.setKeepOnTop(!model.keepOnTop) }
-                button("arrow.up.left.and.arrow.down.right", "Full Screen") { model.fullScreen() }
+                if !model.fullScreen {
+                    button(model.keepOnTop ? "pin.fill" : "pin", model.keepOnTop ? "Keep on Top is on" : "Keep on Top") { model.setKeepOnTop(!model.keepOnTop) }
+                }
+                if model.fullScreen {
+                    button("arrow.down.right.and.arrow.up.left", "Exit Full Screen") { model.toggleFullScreen() }
+                } else {
+                    button("arrow.up.left.and.arrow.down.right", "Full Screen") { model.toggleFullScreen() }
+                }
                 button("rectangle.stack", "Back into Sparehost") { model.backIntoSparehost() }
             }
         }
@@ -105,13 +113,18 @@ final class IOSDeviceView: NSView {
     static let barHeight: CGFloat = 34
 
     /// On its own, as the phone: the bar floats and shows on hover; the corners outside the screen are see-through.
-    var phoneWindow = false {
-        didSet {
-            bar.phoneWindow = phoneWindow
-            screen.layer?.backgroundColor = phoneWindow && window?.styleMask.contains(.fullScreen) != true ? NSColor.clear.cgColor : NSColor.black.cgColor
-            setBar(visible: !phoneWindow)
-            needsLayout = true
-        }
+    var phoneWindow = false { didSet { if phoneWindow != oldValue { restyle() } } }
+    /// On its own and in full screen: the bar stays at the top, below the Mac's toolbar, as in a tab.
+    var fullScreen = false { didSet { if fullScreen != oldValue { restyle() } } }
+    /// The phone look: alone, and not in full screen.
+    private var floats: Bool { phoneWindow && !fullScreen }
+
+    private func restyle() {
+        bar.phoneWindow = phoneWindow
+        bar.fullScreen = fullScreen
+        screen.layer?.backgroundColor = floats ? NSColor.clear.cgColor : NSColor.black.cgColor
+        setBar(visible: !floats)
+        needsLayout = true
     }
 
     init(screen: IOSScreenView) {
@@ -128,12 +141,14 @@ final class IOSDeviceView: NSView {
 
     override func layout() {
         super.layout()
-        let b = bounds, h = Self.barHeight
+        // In full screen the window keeps its full-size content from the phone look: stay clear of the toolbar.
+        let top = fullScreen ? safeAreaInsets.top : 0
+        let b = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - top)), h = Self.barHeight
         barBack.frame = NSRect(x: 0, y: b.height - h, width: b.width, height: h)
         barHost.frame = barBack.bounds
-        screen.frame = phoneWindow ? b : NSRect(x: 0, y: 0, width: b.width, height: max(0, b.height - h))
-        barBack.layer?.cornerRadius = phoneWindow ? 10 : 0
-        if phoneWindow { barBack.frame = barBack.frame.insetBy(dx: 10, dy: 0).offsetBy(dx: 0, dy: -10) ; barHost.frame = barBack.bounds }
+        screen.frame = floats ? b : NSRect(x: 0, y: 0, width: b.width, height: max(0, b.height - h))
+        barBack.layer?.cornerRadius = floats ? 10 : 0
+        if floats { barBack.frame = barBack.frame.insetBy(dx: 10, dy: 0).offsetBy(dx: 0, dy: -10) ; barHost.frame = barBack.bounds }
     }
 
     // The bar on hover, in the phone window.
@@ -145,7 +160,7 @@ final class IOSDeviceView: NSView {
         tracking = t
     }
     override func mouseMoved(with event: NSEvent) {
-        guard phoneWindow else { return }
+        guard floats else { return }
         let p = convert(event.locationInWindow, from: nil)
         if p.y > bounds.height - 70 { setBar(visible: true); hideTimer?.invalidate(); hideTimer = nil }
         else if !barBack.isHidden, hideTimer == nil {
@@ -154,7 +169,7 @@ final class IOSDeviceView: NSView {
             }
         }
     }
-    override func mouseExited(with event: NSEvent) { if phoneWindow { setBar(visible: false) } }
+    override func mouseExited(with event: NSEvent) { if floats { setBar(visible: false) } }
 
     private func setBar(visible: Bool) {
         guard barBack.isHidden == visible else { return }
@@ -179,12 +194,14 @@ extension MachineWindowController {
         return screen.frame.width / (mm.width / 25.4)
     }
 
-    /// The window as the phone at its true size, or back to a normal window.
-    func applyPhoneWindow(_ phone: IOSRuntime?, view: IOSDeviceView?) {
+    /// The window as the phone at its true size, or back to a normal window. `phone`: the iPhone alone in this window;
+    /// `view`: the iPhone shown here, alone or not. In full screen the window looks like any other (IOSDeviceView).
+    func applyPhoneWindow(_ phone: IOSRuntime?, view: IOSDeviceView?, fullScreen: Bool) {
         guard let window else { return }
         let isFull = window.styleMask.contains(.fullScreen)
-        if let phone, let view, let model = phone.model {
-            view.phoneWindow = true
+        view?.phoneWindow = phone != nil
+        view?.fullScreen = phone != nil && fullScreen
+        if let phone, let view, let model = phone.model, !fullScreen {
             window.toolbar?.isVisible = false
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
@@ -196,7 +213,7 @@ extension MachineWindowController {
             window.collectionBehavior.insert(.fullScreenPrimary)
             window.level = SparehostPrefs.bool(vm: phone.name, "keepOnTop", default: false) ? .floating : .normal
             view.bar.keepOnTop = window.level == .floating
-            guard !isFull, let screen = window.screen ?? NSScreen.main else { return }
+            guard let screen = window.screen ?? NSScreen.main else { return }
             let free = screen.visibleFrame.size
             let size = IOSSimulator.trueSize(model, macPointsPerInch: Self.pointsPerInch(screen), fits: CGSize(width: free.width - 20, height: free.height - 10))
             view.bar.percent = size.percent
@@ -214,10 +231,9 @@ extension MachineWindowController {
             window.invalidateShadow()
         } else {
             guard window.toolbar?.isVisible == false || window.backgroundColor == .clear else { return }
-            view?.phoneWindow = false
             window.toolbar?.isVisible = true
             window.titlebarAppearsTransparent = false
-            if !isFull { window.styleMask.remove(.fullSizeContentView) }
+            if !isFull && !fullScreen { window.styleMask.remove(.fullSizeContentView) }   // never mid-way into full screen
             for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(kind)?.isHidden = false }
             window.isOpaque = true
             window.backgroundColor = .windowBackgroundColor

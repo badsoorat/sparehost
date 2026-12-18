@@ -115,6 +115,10 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
     private var observer: NSObjectProtocol?
     private var cameraObserver: NSObjectProtocol?
     private var sheetObservers: [NSObjectProtocol] = []
+    /// Between entering full screen and leaving it (the style mask changes a moment later than the delegate hears).
+    private var inFullScreen = false
+    /// When this window was made by pulling a tab out (moveToNewWindow).
+    private var pulledOutAt: Date?
     private var library: MachineLibrary { .shared }
 
     /// `home`: the main window, with Home. Without it, a window of tabs (one dragged out).
@@ -171,6 +175,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     private func hideWindowButtons(_ hide: Bool) {
         guard let window, !hide || window.styleMask.contains(.fullScreen) else { return }
+        guard hide || window.backgroundColor != .clear else { return }   // the phone window keeps them hidden
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             window.standardWindowButton(kind)?.isHidden = hide
         }
@@ -257,14 +262,18 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     /// An iPhone alone in its window (pulled out of Sparehost) is the phone itself, at its true size (IOSWindow.swift).
     private func refreshPhoneWindow() {
-        let phone = !hasHome && tabs.count == 1 && selected == tabs[0] ? library.phones[selected] : nil
-        applyPhoneWindow(phone?.stateName == "running" || phone?.stateName == "starting" ? phone : nil, view: phone?.view)
+        let shown = onHome ? nil : library.phones[selected]
+        applyPhoneWindow(isPhoneAlone ? shown : nil, view: shown?.view, fullScreen: inFullScreen)
+    }
+    private var isPhoneAlone: Bool {
+        guard !hasHome, tabs.count == 1, selected == tabs[0], let phone = library.phones[selected] else { return false }
+        return phone.stateName == "running" || phone.stateName == "starting"
     }
 
     /// The iPhone showed another model: the phone window takes its size.
     func deviceChanged(_ name: String) {
         refresh()
-        if let window, window.backgroundColor == .clear { applyPhoneWindow(library.phones[name], view: library.phones[name]?.view) }
+        if let window, window.backgroundColor == .clear { applyPhoneWindow(library.phones[name], view: library.phones[name]?.view, fullScreen: inFullScreen) }
     }
 
     /// The buttons act on a virtual Mac: they hide on Home, and a Windows machine has only Sync clipboard.
@@ -681,6 +690,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         tabs.removeAll { $0 == name }
         if selected == name { selected = hasHome ? Self.homeID : tabs[0] }
         let other = MachineWindowController(tabs: [name])
+        other.pulledOutAt = Date()
         if let topLeft { other.window?.setFrameTopLeftPoint(topLeft) }
         else if let frame = window?.frame { other.window?.setFrameTopLeftPoint(NSPoint(x: frame.minX + 40, y: frame.maxY - 40)) }
         refresh()
@@ -820,15 +830,25 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         WindowToolbar.applyFullScreenBar()   // the full-screen toolbar setting may have changed since it went full screen
     }
 
-    // The phone window has a fixed size; full screen needs it lifted while it lasts.
+    // In full screen the phone window is a window like any other (its size freed, its toolbar and buttons back), so
+    // there is always a way out; leaving full screen makes it the phone again.
     func windowWillEnterFullScreen(_ notification: Notification) {
-        guard let window, window.backgroundColor == .clear else { return }
-        window.contentMinSize = NSSize(width: 200, height: 200)
-        window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-        window.contentView?.layer?.cornerRadius = 0
-        if let phone = container.subviews.first as? IOSDeviceView { phone.screen.layer?.backgroundColor = NSColor.black.cgColor }
+        inFullScreen = true
+        refreshPhoneWindow()
     }
-    func windowDidExitFullScreen(_ notification: Notification) { refreshPhoneWindow() }
+    // A tab pulled out of a full-screen window is opened full screen by macOS too (seen 2026-12-18). An iPhone pulled
+    // out is meant to be the phone, so it leaves full screen at once; the Full Screen button still puts it there.
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        guard let opened = pulledOutAt, Date().timeIntervalSince(opened) < 5, isPhoneAlone, let window else { return }
+        pulledOutAt = nil
+        stderr("iPhone: pulled out of a full-screen window, so macOS made it full screen too; leaving it, to show the phone")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { window.toggleFullScreen(nil) }
+    }
+    func windowDidExitFullScreen(_ notification: Notification) {
+        inFullScreen = false
+        // After the observer that shows the window buttons again (hideWindowButtons): the phone look hides them.
+        DispatchQueue.main.async { [weak self] in self?.refreshPhoneWindow() }
+    }
 
     // In full screen the toolbar stays on screen.
     func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []) -> NSApplication.PresentationOptions {

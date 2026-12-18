@@ -55,7 +55,7 @@ final class IOSRuntime: RunningMachine {
         bar.screenshot = { [weak self] in Task { @MainActor in
             if let url = await self?.saveScreenshot() { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { NSSound.beep() }
         } }
-        bar.fullScreen = { [weak d] in d?.window?.toggleFullScreen(nil) }
+        bar.toggleFullScreen = { [weak d] in d?.window?.toggleFullScreen(nil) }
         bar.setKeepOnTop = { [weak d] on in
             SparehostPrefs.set(on, vm: name, "keepOnTop")
             d?.window?.level = on ? .floating : .normal
