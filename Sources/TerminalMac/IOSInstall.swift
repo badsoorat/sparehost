@@ -16,8 +16,8 @@ extension CLI {
         switch await IOSXcode.state() {
         case .missing: throw Failure("iPhones and iPads need Xcode, free from Apple: \(IOSXcode.appStoreURL.absoluteString)")
         case .tooOld(let v): throw Failure("Xcode \(v) is too old for Sparehost. Update it in the App Store.")
-        case .termsNotAccepted: throw Failure("Open Xcode once and agree to Apple's terms, then try again.")
-        case .setupNotFinished: throw Failure("Xcode's setup isn't finished. Run: sudo xcodebuild -runFirstLaunch (or use Finish Setup… in Sparehost's New sheet).")
+        case .termsNotAccepted: throw Failure("Xcode's terms aren't agreed yet: in Sparehost, choose New Virtual Machine, then iOS, read them and click Agree…")
+        case .setupNotFinished: throw Failure("Xcode's setup isn't finished: in Sparehost, choose New Virtual Machine, then iOS, and click Finish Setup…")
         case .ready: break
         }
         guard let dev = IOSXcode.developerDir() else { throw Failure("Xcode isn't on this Mac.") }

@@ -3,9 +3,11 @@ import SwiftUI
 import TerminalMacCore
 
 // The New sheet's iOS tile (update 10).
-// Xcode first: Get Xcode, then Apple's terms (only the person can, in Xcode), then Finish Setup… (macOS asks for the
-// password in its own box). Sparehost notices each step by itself. Then a device and an iOS version: only versions that
-// download in one click (iOS 26 and later), plus any iOS already on this Mac.
+// Xcode first, with only what Apple leaves to the person: Get in the App Store (their own Apple ID), Agree under Apple's
+// terms (shown here, from Xcode itself, so Xcode never has to be opened), and the Mac's password once, in macOS's own box,
+// which records the agreement and finishes Xcode's setup together. Sparehost notices each step by itself and moves on.
+// Then a device and an iOS version: only versions that download in one click (iOS 26 and later), plus any iOS already on
+// this Mac.
 
 @MainActor
 final class IOSNewModel: ObservableObject {
@@ -17,6 +19,12 @@ final class IOSNewModel: ObservableObject {
     @Published var loading = false
     @Published var finishing = false
     @Published var problem: String?
+    /// Get Xcode was clicked: the App Store has it now, and the sheet says it is waiting.
+    @Published var askedStore = false
+    /// The App Store is putting Xcode in (its folder is there, its tools not yet).
+    @Published var installing = false
+    /// Apple's terms, read from Xcode once it is there.
+    @Published var terms: String?
     private var watch: Task<Void, Never>?
     private var loadedFor: String?
 
@@ -30,6 +38,9 @@ final class IOSNewModel: ObservableObject {
             while let self, !Task.isCancelled {
                 let state = await IOSXcode.state()
                 if state != self.xcode { self.xcode = state }
+                let installing = IOSXcode.installing
+                if installing != self.installing { self.installing = installing }
+                if state == .termsNotAccepted, self.terms == nil { self.terms = IOSXcode.terms() }
                 if state == .ready, self.loadedFor == nil { await self.loadVersions() }
                 try? await Task.sleep(nanoseconds: state == .ready ? 30_000_000_000 : 3_000_000_000)
             }
@@ -57,11 +68,19 @@ final class IOSNewModel: ObservableObject {
         }
     }
 
+    /// Opens Xcode's page in the App Store, where the person clicks Get (or Update); the sheet waits for it.
+    func getXcode() {
+        NSWorkspace.shared.open(IOSXcode.appStoreURL)
+        askedStore = true
+    }
+
+    /// Agree… or Finish Setup…: one password box for what is left.
     func finishSetup() {
+        let agreed = xcode == .termsNotAccepted
         finishing = true
         problem = nil
         Task { @MainActor in
-            if let why = await IOSXcode.finishSetup(), why != "Cancelled." { problem = why }
+            if let why = await IOSXcode.finishSetup(agreed: agreed), why != "Cancelled." { problem = why }
             xcode = await IOSXcode.state()
             finishing = false
             if xcode == .ready { await loadVersions() }
@@ -130,30 +149,29 @@ struct IOSSheetPart: View {
                 }
             } else {
                 Section {
-                    step(1, done: model.xcode != .missing && model.xcode != nil, "Get Xcode, free from Apple",
-                         model.xcode == .missing ? "3.2 GB from the App Store. Sparehost notices when it's there." : xcodeDetail)
-                    if case .tooOld(let v)? = model.xcode {
-                        step(1, done: false, "Update Xcode", "Xcode \(v) is too old. Update it in the App Store.")
-                    }
+                    getStep
                     step(2, done: model.xcode == .setupNotFinished, "Agree to Apple's terms",
-                         "Open Xcode once and agree. Only you can do this.")
-                    step(3, done: false, "Finish Xcode's setup",
-                         "Adds the simulator parts. Your Mac asks for its password.")
+                         model.xcode == .termsNotAccepted ? "Xcode's terms, from Apple. Only you can agree to them."
+                            : model.xcode == .setupNotFinished ? "Agreed." : "Shown here once Xcode is on this Mac.")
+                    if model.xcode == .termsNotAccepted { TermsBox(text: model.terms ?? "").frame(height: 130) }
+                    step(3, done: false, "Your Mac's password",
+                         "Finishes Xcode's setup. macOS asks for it in its own box; Sparehost never sees it.")
                     if let problem = model.problem {
                         Label(problem, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
                     }
                 } header: {
                     Text("iPhones and iPads come from Apple's Xcode")
-                }
-                HStack {
-                    Spacer()
-                    switch model.xcode {
-                    case .missing?, .tooOld?: Button("Get Xcode") { NSWorkspace.shared.open(IOSXcode.appStoreURL) }
-                    case .termsNotAccepted?: Button("Open Xcode") { if let x = IOSXcode.xcode() { NSWorkspace.shared.open(x) } }
-                    case .setupNotFinished?:
+                } footer: {
+                    HStack {
+                        Spacer()
                         if model.finishing { ProgressView().controlSize(.small) }
-                        Button("Finish Setup…") { model.finishSetup() }.disabled(model.finishing)
-                    default: ProgressView().controlSize(.small)
+                        switch model.xcode {
+                        case .missing?: Button(model.askedStore ? "Open the App Store" : "Get Xcode") { model.getXcode() }.disabled(model.installing)
+                        case .tooOld?: Button("Update Xcode") { model.getXcode() }
+                        case .termsNotAccepted?: Button("Agree…") { model.finishSetup() }.disabled(model.finishing || model.terms == nil)
+                        case .setupNotFinished?: Button("Finish Setup…") { model.finishSetup() }.disabled(model.finishing)
+                        default: ProgressView().controlSize(.small)
+                        }
                     }
                 }
             }
@@ -164,7 +182,29 @@ struct IOSSheetPart: View {
         .onDisappear { model.end() }
     }
 
-    private var xcodeDetail: String { IOSXcode.xcode().map { "Xcode \(IOSXcode.version(of: $0))" } ?? "" }
+    /// Step 1: Get Xcode, waiting for the App Store, or Update Xcode; done once a new enough Xcode is here.
+    @ViewBuilder private var getStep: some View {
+        switch model.xcode {
+        case .missing?:
+            if model.installing || model.askedStore {
+                HStack(alignment: .top, spacing: 10) {
+                    ProgressView().controlSize(.small).frame(width: 22)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.installing ? "The App Store is putting Xcode in" : "Get Xcode in the App Store")
+                        Text(model.installing ? "Sparehost carries on by itself when it's there."
+                                              : "Click Get there. Sparehost carries on by itself when Xcode is there.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                step(1, done: false, "Get Xcode, free from Apple", "One click in the App Store, with your Apple ID.")
+            }
+        case .tooOld(let v)?:
+            step(1, done: false, "Update Xcode", "Xcode \(v) is too old. Click Update in the App Store; Sparehost carries on by itself.")
+        default:
+            step(1, done: model.xcode != nil, "Get Xcode, free from Apple", IOSXcode.xcode().map { "Xcode \(IOSXcode.version(of: $0)) is on this Mac." } ?? "")
+        }
+    }
 
     private func label(_ v: IOSSimulator.Version, recommended: Bool) -> String {
         let note = v.installed ? "on this Mac" : (recommended ? "Recommended, " : "") + (v.bytes.map(gb) ?? "")
@@ -199,4 +239,31 @@ extension NewMachineModel {
     }
 
     func iosDeviceChanged() { followIOSName() }
+}
+
+/// Apple's terms for Xcode, read-only and scrollable, as Xcode's own first window shows them.
+private struct TermsBox: NSViewRepresentable {
+    let text: String
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSTextView.scrollableTextView()
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        if let view = scroll.documentView as? NSTextView {
+            view.isEditable = false
+            view.isSelectable = true
+            view.drawsBackground = true
+            view.backgroundColor = .textBackgroundColor
+            view.textContainerInset = NSSize(width: 6, height: 6)
+            view.setAccessibilityLabel("Xcode's terms")
+        }
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let view = scroll.documentView as? NSTextView, view.string != text else { return }
+        view.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.labelColor]))
+        view.scroll(.zero)
+    }
 }

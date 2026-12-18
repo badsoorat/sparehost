@@ -14,7 +14,15 @@ enum IOSXcode {
     // MARK: Finding Xcode
 
     /// The Xcode to use: the newest one macOS knows, /Applications/Xcode.app first when versions tie.
+    /// Where the App Store puts Xcode; SPAREHOST_XCODE names another one (an Xcode kept elsewhere, or a test's).
+    static var standard: URL {
+        URL(fileURLWithPath: ProcessInfo.processInfo.environment["SPAREHOST_XCODE"] ?? "/Applications/Xcode.app")
+    }
+
     static func xcode() -> URL? {
+        if ProcessInfo.processInfo.environment["SPAREHOST_XCODE"] != nil {
+            return FileManager.default.fileExists(atPath: IOSSimulator.developerDir(xcode: standard).appendingPathComponent("usr/bin/simctl").path) ? standard : nil
+        }
         var apps = NSWorkspace.shared.urlsForApplications(withBundleIdentifier: "com.apple.dt.Xcode")
         let standard = URL(fileURLWithPath: "/Applications/Xcode.app")
         if FileManager.default.fileExists(atPath: standard.path), !apps.contains(standard) { apps.append(standard) }
@@ -30,6 +38,19 @@ enum IOSXcode {
     static func version(of xcode: URL) -> String { Bundle(url: xcode)?.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?" }
 
     static func developerDir() -> URL? { xcode().map(IOSSimulator.developerDir(xcode:)) }
+
+    /// The App Store is still putting Xcode in: its folder is there, its tools not yet.
+    static var installing: Bool { xcode() == nil && FileManager.default.fileExists(atPath: standard.path) }
+
+    /// Apple's terms for this Xcode, as Xcode itself shows them (its License.rtf), in plain text.
+    static func terms() -> String? {
+        guard let app = xcode() else { return nil }
+        let url = Bundle(url: app)?.url(forResource: "License", withExtension: "rtf")
+            ?? app.appendingPathComponent("Contents/Resources/en.lproj/License.rtf")
+        guard let text = try? NSAttributedString(url: url, options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil)
+        else { return nil }
+        return text.string
+    }
 
     /// Runs one of Xcode's own tools ("usr/bin/simctl") with Xcode's folder as the developer folder.
     nonisolated static func tool(_ developer: URL, _ relative: String, _ arguments: [String], onOutput: (@Sendable (String) -> Void)? = nil) async -> (status: Int32, output: String) {
@@ -75,12 +96,19 @@ enum IOSXcode {
         return .ready
     }
 
-    /// Finish Setup…: runs Apple's own `xcodebuild -runFirstLaunch`, which needs the Mac's password. macOS asks for it in
-    /// its own box (AppleScript's "with administrator privileges"); Sparehost never sees it. Nil on success, else why not.
-    static func finishSetup() async -> String? {
+    /// Finishes Xcode's setup with Apple's own `xcodebuild`, which needs the Mac's password: macOS asks for it once, in its
+    /// own box (AppleScript's "with administrator privileges"); Sparehost never sees it. With `agreed` (the person clicked
+    /// Agree under Apple's terms, shown in the sheet) the same box first records that agreement (`-license accept`, as
+    /// Xcode's own Agree button does), then installs the simulator parts (`-runFirstLaunch`). Nil on success, else why not.
+    static func finishSetup(agreed: Bool) async -> String? {
         guard let dev = developerDir() else { return "Xcode is not on this Mac." }
-        let command = "'\(dev.path.replacingOccurrences(of: "'", with: "'\\''"))/usr/bin/xcodebuild' -runFirstLaunch"
-        let source = "do shell script \"\(command.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" with prompt \"Sparehost is finishing Xcode's setup, so it can run iPhones and iPads.\" with administrator privileges"
+        func quoted(_ path: String) -> String { "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let tool = quoted(dev.path + "/usr/bin/xcodebuild")
+        // This Xcode, whichever one xcode-select names.
+        let command = "export DEVELOPER_DIR=\(quoted(dev.path)); " + (agreed ? "\(tool) -license accept && " : "") + "\(tool) -runFirstLaunch"
+        let prompt = agreed ? "Sparehost is recording that you agreed to Xcode's terms and finishing Xcode's setup, so it can run iPhones and iPads."
+                            : "Sparehost is finishing Xcode's setup, so it can run iPhones and iPads."
+        let source = "do shell script \"\(command.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" with prompt \"\(prompt)\" with administrator privileges"
         return await MainActor.run {
             var error: NSDictionary?
             NSAppleScript(source: source)?.executeAndReturnError(&error)

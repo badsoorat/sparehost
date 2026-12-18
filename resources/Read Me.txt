@@ -31,8 +31,8 @@ Settings (Sparehost > Settings...): one window, with General (Sparehost's own) a
 at the left. Right-click a card > Settings..., or Virtual Machine > Settings for ..., opens it at that one.
 
 iPhones and iPads (1.3.0): in New Virtual Machine, click iOS. It is Apple's iOS Simulator from Xcode, for testing apps and
-websites (no App Store). Sparehost asks you to get Xcode from the App Store, open it once to agree to Apple's terms, and
-click Finish Setup… (your Mac asks for its password). Then pick a device and an iOS version: iOS 26 and 27 download from
+websites (no App Store). Without Xcode, Sparehost opens its App Store page (click Get there), then shows Apple's terms for
+you to agree to, and your Mac asks for its password once. Then pick a device and an iOS version: iOS 26 and 27 download from
 Apple in one click. Drag its tab out and the window becomes the phone, at its real size; point at its top for its bar.
 
 Windows 11 (1.2.0): in New Virtual Machine, click Windows 11, then Continue. Microsoft's own download page opens inside

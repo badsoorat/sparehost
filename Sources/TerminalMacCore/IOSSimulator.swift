@@ -21,7 +21,7 @@ public enum IOSSimulator {
     public enum XcodeState: Equatable {
         case missing                 // no Xcode on this Mac
         case tooOld(String)          // an Xcode with no `-downloadPlatform` (before 15): its version
-        case termsNotAccepted        // Xcode is there; Apple's terms are not agreed yet (only the person can, in Xcode)
+        case termsNotAccepted        // Xcode is there; Apple's terms are not agreed yet (only the person can: Agree… in the sheet)
         case setupNotFinished        // terms agreed; its simulator parts are not installed (Finish Setup…)
         case ready
     }
