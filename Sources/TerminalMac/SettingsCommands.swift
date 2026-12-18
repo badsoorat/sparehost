@@ -42,6 +42,7 @@ enum SettingsApply {
     static func apply(_ setting: SettingInfo, machine: String?, value: String, store: Store) throws {
         let on = value == "on"
         if let machine, !SettingsCatalog.onWindows.contains(setting.name), (try? store.load(machine))?.isWindows == true { throw Failure(SettingsCatalog.macOnly(setting.name)) }
+        if let machine, (try? store.load(machine))?.isIOS == true { throw Failure("An iPhone or iPad in Sparehost has no settings yet.") }
         switch setting.kind {
         case .pref("camera", _):
             // The same as Set Up Camera (or Turn On) and Turn Off in its settings; live while it runs here.
@@ -170,6 +171,7 @@ extension CLI {
         let args = try Arguments(input)
         let (machine, setting, value) = try SettingsCatalog.parseSet(args.positionals)
         if let machine, try store.load(machine).isWindows, !SettingsCatalog.onWindows.contains(setting.name) { throw Failure(SettingsCatalog.macOnly(setting.name)) }
+        if let machine, try store.load(machine).isIOS { throw Failure("An iPhone or iPad in Sparehost has no settings yet.") }
         if setting.kind == .live, let machine {
             // Mute microphone, Share camera: the process running the virtual Mac does it (the microphone through
             // Sparehost Companion inside).

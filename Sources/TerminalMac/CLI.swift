@@ -45,6 +45,7 @@ final class CLI {
             try FileManager.default.moveItem(at: temporary, to: destination)
             print(destination.path)
         case "create" where tail.contains("--windows"): try await createWindows(tail)
+        case "create" where tail.contains("--ios"): try await createIOS(tail)
         case "create":
             let args = try Arguments(tail, flags: ["offline", "standard", "fit"], options: ["ipsw", "cpus", "memory", "disk", "width", "height", "display-name"])
             try await VirtualMachines.create(args, store: store)
@@ -81,7 +82,7 @@ final class CLI {
                 if args.flags.contains("window") { _ = try await host(name, action: "show") }
                 if !quietStartup { try printJSON(["name": name, "state": "already-running"]) }; return
             }
-            guard machine.isWindows || FileManager.default.fileExists(atPath: toolsURL.appendingPathComponent("TerminalMacGuest.app").path) else { throw Failure("Guest tools are missing. Build Sparehost with ./build.sh and open dist.noindex/Sparehost.app.") }
+            guard machine.guest != .macOS || FileManager.default.fileExists(atPath: toolsURL.appendingPathComponent("TerminalMacGuest.app").path) else { throw Failure("Guest tools are missing. Build Sparehost with ./build.sh and open dist.noindex/Sparehost.app.") }
             let log = directory.appendingPathComponent("runtime.log")
             if !FileManager.default.fileExists(atPath: log.path) { FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) }
             let logHandle = try FileHandle(forWritingTo: log)
@@ -128,7 +129,7 @@ final class CLI {
             let args = try Arguments(tail, flags: ["hidpi", "standard"])
             let name = try args.machineName(default: store.defaultName)
             var machine = try store.load(name)
-            guard !machine.isWindows else { throw Failure("display is only for a virtual Mac; a Windows machine's screen is \(machine.width)×\(machine.height).") }
+            guard machine.guest == .macOS else { throw Failure("display is only for a virtual Mac; this machine's screen is \(machine.width)×\(machine.height).") }
             guard args.flags.count == 1 else { throw Failure("Usage: sparehost display [NAME] --hidpi|--standard") }
             guard !runtimeIsLocked(try store.directory(name)) else { throw Failure("Stop the VM first: sparehost stop \(name). The display mode applies at the next boot.") }
             machine.scale = args.flags.contains("hidpi") ? 2 : 1
@@ -171,7 +172,7 @@ final class CLI {
             let args = try Arguments(tail, flags: ["read-only"], options: ["protocol"])
             let name = try args.machineName(default: store.defaultName)
             let machine = try store.load(name)
-            guard !machine.isWindows else { throw Failure("The terminal view is only for a virtual Mac. sparehost show \(name) opens its window; sparehost action \(name) screenshot takes a picture.") }
+            guard machine.guest == .macOS else { throw Failure("The terminal view is only for a virtual Mac. sparehost show \(name) opens its window; sparehost action \(name) screenshot takes a picture.") }
             guard runtimeIsLocked(try store.directory(name)) else { throw Failure("VM '\(name)' is stopped. Start it with: sparehost start \(name)") }
             let viewer = try TerminalViewer(directory: store.directory(name), machine: machine, graphics: args.options["protocol"], readOnly: args.flags.contains("read-only"))
             try await viewer.run()
@@ -280,6 +281,7 @@ final class CLI {
     create [NAME] --ipsw PATH     Install a new virtual Mac (default name: default)
       [--cpus 4 --memory 4 --disk 64 --width 1280 --height 800 --offline]
       [--standard]                1x display; new VMs default to sharp 2x HiDPI
+    create NAME --ios [--version 26.5] [--device "iPhone 17"]
     create NAME --windows --iso PATH | --iso-url URL
                                 Install Windows 11 for Arm64 with no window (your own licence);
       [--sha256 HASH]           the disc is Microsoft's, from their Windows 11 Arm64 download page

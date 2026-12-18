@@ -13,6 +13,9 @@ extension CLI {
         let name = try args.machineName(default: store.defaultName)
         let directory = try store.directory(name)
         let existing = FileManager.default.fileExists(atPath: directory.appendingPathComponent("machine.json").path) ? try store.load(name) : nil
+        if existing?.isIOS == true {
+            throw Failure("“\(name)” is an iPhone or iPad: sparehost start \(name) runs it.")
+        }
         guard existing?.isWindows != true else {
             throw Failure("“\(name)” is a Windows machine: sparehost start \(name) runs it" + (existing?.installed == true ? "." : ", once sparehost create \(name) --windows --iso PATH has installed it."))
         }

@@ -49,6 +49,16 @@ public struct SetupProgress: Equatable {
             status = "Step 2 of 2: installing \(macOS)"; percent = p; amount = "\(Int(p))% installed"
         }
         else if line.hasPrefix("Windows is installed") { status = "\(macOS) is installed. Starting it…"; percent = 100; amount = nil }
+        // iOS (update 10): Apple's download, then Apple installs it; the device's first start shows in its own tab.
+        else if line.hasPrefix("Downloading iOS:"), let p = Self.percent(in: line) {
+            percent = p
+            status = "Step 1 of 2: downloading \(macOS) from Apple"
+            if let (done, total) = Self.sizes(in: line) { amount = "\(done) GB of \(total) GB · \(Int(p))%" }
+            else { amount = "\(Int(p))%" }
+        }
+        else if line.hasPrefix("Finding iOS") { status = "Asking Apple for \(macOS)…"; percent = nil; amount = nil }
+        else if line.hasPrefix("Installing iOS") { status = "Step 1 of 2: Apple is installing \(macOS)…"; percent = nil; amount = nil }
+        else if line.hasPrefix("iOS is ready") { status = "Step 2 of 2: starting it…"; percent = 100; amount = nil }
         else if line.hasPrefix("Installation:"), let p = Self.percent(in: line) {
             status = "Step 2 of 2: installing \(macOS)"; percent = p; amount = "\(Int(p))% installed"
         }

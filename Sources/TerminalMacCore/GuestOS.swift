@@ -5,11 +5,14 @@ import Foundation
 public enum GuestOS: String, Codable, Equatable, Sendable {
     case macOS = "macos"
     case windows
+    /// Apple's iOS Simulator, from the person's own Xcode (update 10): not a virtual machine but a simulated iPhone or iPad.
+    case ios
 }
 
 extension Machine {
     public var guest: GuestOS { os ?? .macOS }
     public var isWindows: Bool { guest == .windows }
+    public var isIOS: Bool { guest == .ios }
 }
 
 /// "Windows 11 26H2" from a build number such as "26300.9457".

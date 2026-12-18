@@ -13,6 +13,12 @@ touching your own desktop.
   whether it runs; open one and it runs in a tab. Pick any macOS from 12 Monterey to the newest your Mac runs;
   Sparehost downloads it from Apple and sizes memory, cores and disk for it; change the memory later in Settings. Apple lets a Mac run two macOS virtual
   machines at once: start a third and Sparehost asks which one to shut down, then starts it.
+- **iPhones and iPads (1.3.0).** Choose iOS in New Virtual Machine: Apple's iOS Simulator from your own Xcode (free from
+  the App Store), in a Sparehost tab, for testing apps and websites (no App Store apps). Sparehost walks you through
+  getting Xcode and finishing its setup, then downloads iOS 26 or 27 from Apple in one click. The bar over the screen
+  switches between iPhone and iPad models; drag the tab out and the window becomes the phone at its real size. Nothing of
+  Apple's ships with Sparehost: Xcode, iOS and the device models come from Apple, on your Mac. The live screen and touch
+  use parts of Xcode that Apple doesn't document, as other simulator tools do, so a new Xcode may need a new Sparehost.
 - **Windows 11, too.** Choose Windows 11 in New Virtual Machine, pick your language on Microsoft's own download page (it
   opens inside Sparehost) and click their Download button. Sparehost downloads it, checks it against Microsoft's
   checksum and installs it with no window, about half an hour after the download. Windows needs your own licence. Windows

@@ -101,7 +101,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         var places = MachineLibrary.maxRunning   // only macOS ones take one
         let again = restart.filter { name in
             guard library.state(name) == .stopped else { return false }
-            if library.isWindows(name) { return true }
+            if library.notMac(name) { return true }
             places -= 1
             return places >= 0
         }
@@ -141,7 +141,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             guard let directory = try? library.store.directory(name) else { return }
             // agents see and use the virtual Mac through Sparehost itself (GuestDrive), so the helper's two
             // approvals inside it are only asked for when Apple's direct calls are missing on this Mac.
-            let direct = library.isWindows(name) || NoPortAPI.problems().isEmpty
+            let direct = library.notMac(name) || NoPortAPI.problems().isEmpty
             if !direct, firstRun || !FileManager.default.fileExists(atPath: TerminalViewer.readyMarker(directory).path), steps[name] == nil {
                 steps[name] = GuestStepsPanel(directory: directory, title: library.title(name),
                                               near: MachineWindowController.containing(name)?.window) { [weak self] in self?.steps[name] = nil }

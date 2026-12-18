@@ -47,6 +47,11 @@ hdiutil create -quiet -size "${SIZE}m" -fs HFS+ -volname "$VOLUME" -srcfolder "$
 MNT=$(hdiutil attach "$RW" -noautoopen | grep -o '/Volumes/.*' | tail -1)
 [ -d "$MNT" ] || { echo "The disk image did not mount." >&2; exit 1; }
 MOUNTED_NAME=$(basename "$MNT")
+# Finder sees a new disk a moment after it mounts (about a second, 2026-12-18); asking sooner fails with -1728.
+for _ in $(seq 1 20); do
+  [ "$(osascript -e "tell application \"Finder\" to exists disk \"$MOUNTED_NAME\"" 2>/dev/null)" = true ] && break
+  sleep 0.5
+done
 
 # 3. The window itself: no toolbar, 680 x 424, big icons on the picture, the app on the left and Applications on the
 #    right (the same places the picture was drawn for). Finder keeps this in the image's own .DS_Store.

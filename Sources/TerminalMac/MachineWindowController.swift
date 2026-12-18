@@ -252,6 +252,19 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         refreshCameraStrip()
         refreshVMButtons()
         window.title = onHome ? "Home" : library.title(selected)
+        refreshPhoneWindow()
+    }
+
+    /// An iPhone alone in its window (pulled out of Sparehost) is the phone itself, at its true size (IOSWindow.swift).
+    private func refreshPhoneWindow() {
+        let phone = !hasHome && tabs.count == 1 && selected == tabs[0] ? library.phones[selected] : nil
+        applyPhoneWindow(phone?.stateName == "running" || phone?.stateName == "starting" ? phone : nil, view: phone?.view)
+    }
+
+    /// The iPhone showed another model: the phone window takes its size.
+    func deviceChanged(_ name: String) {
+        refresh()
+        if let window, window.backgroundColor == .clear { applyPhoneWindow(library.phones[name], view: library.phones[name]?.view) }
     }
 
     /// The buttons act on a virtual Mac: they hide on Home, and a Windows machine has only Sync clipboard.
@@ -259,7 +272,8 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         guard #available(macOS 15.0, *) else { return }
         let vmItems = Set(bar.trailingItemIdentifiers).subtracting([.space, .flexibleSpace])
         for item in window?.toolbar?.items ?? [] where vmItems.contains(item.itemIdentifier) {
-            item.isHidden = onHome || (library.isWindows(selected) && item.itemIdentifier != WindowToolbar.clipboardItemID)
+            item.isHidden = onHome || library.phones[selected] != nil
+                || (library.isWindows(selected) && item.itemIdentifier != WindowToolbar.clipboardItemID)
         }
         for item in window?.toolbar?.items ?? [] where item.itemIdentifier == Self.newItemID { item.isHidden = !onHome }
     }
@@ -302,6 +316,13 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
             showSetupBanner(FirstSetupJob.isRunning(name))
             bar.retarget(view: runtime.view, sharp: runtime.machine.displayScale == 2, clipboard: toggle(for: runtime),
                          mic: micToggle(for: runtime), camera: cameraToggle(for: runtime), vmName: name)
+            return
+        }
+        if let phone = library.phones[name] {
+            starting.remove(name)
+            showSetupBanner(false)
+            show(phone.view)
+            bar.retarget(view: nil, sharp: false, clipboard: nil, mic: nil, vmName: name)
             return
         }
         if let windows = library.windows[name] {
@@ -449,12 +470,14 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         for shown in container.subviews where shown !== cameraStrip {
             if let runtime = MachineLibrary.shared.runtimes.values.first(where: { $0.viewMade && $0.view === shown }) { runtime.leaveWindow() }
             else if let windows = library.windows.values.first(where: { $0.view === shown }) { windows.leaveWindow() }
+            else if let phone = library.phones.values.first(where: { $0.view === shown }) { phone.leaveWindow() }
             else { shown.removeFromSuperview() }
         }
         view.frame = contentFrame
         view.autoresizingMask = [.width, .height]
         container.addSubview(view, positioned: .below, relativeTo: nil)   // under the camera's strip, when it shows
         if view is VZVirtualMachineView || view is WindowsScreenView { window?.makeFirstResponder(view) }
+        if let phone = view as? IOSDeviceView { window?.makeFirstResponder(phone.screen) }
     }
 
     private func toggle(for runtime: MachineRuntime) -> ClipboardToggle? {
@@ -793,8 +816,19 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     func windowDidBecomeKey(_ notification: Notification) {
         if let view = container.subviews.first, view is VZVirtualMachineView || view is WindowsScreenView { window?.makeFirstResponder(view) }
+        if let phone = container.subviews.first as? IOSDeviceView { window?.makeFirstResponder(phone.screen) }
         WindowToolbar.applyFullScreenBar()   // the full-screen toolbar setting may have changed since it went full screen
     }
+
+    // The phone window has a fixed size; full screen needs it lifted while it lasts.
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        guard let window, window.backgroundColor == .clear else { return }
+        window.contentMinSize = NSSize(width: 200, height: 200)
+        window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        window.contentView?.layer?.cornerRadius = 0
+        if let phone = container.subviews.first as? IOSDeviceView { phone.screen.layer?.backgroundColor = NSColor.black.cgColor }
+    }
+    func windowDidExitFullScreen(_ notification: Notification) { refreshPhoneWindow() }
 
     // In full screen the toolbar stays on screen.
     func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions = []) -> NSApplication.PresentationOptions {

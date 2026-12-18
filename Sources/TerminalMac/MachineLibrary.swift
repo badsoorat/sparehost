@@ -79,10 +79,16 @@ final class MachineLibrary {
     /// Windows machines running here, on QEMU (WindowsMachine.swift). `runtimes` stays macOS only: Apple's limit of two, the
     /// microphone and the camera are about those.
     private(set) var windows: [String: WindowsRuntime] = [:]
-    /// A machine running in this process, macOS or Windows.
-    func running(_ name: String) -> RunningMachine? { runtimes[name] ?? windows[name] }
-    var runningMachines: [RunningMachine] { (Array(runtimes.values) as [RunningMachine] + Array(windows.values)).sorted { $0.name < $1.name } }
+    /// iPhones and iPads running here, from Xcode's simulator (IOSMachine.swift, update 10).
+    private(set) var phones: [String: IOSRuntime] = [:]
+    /// A machine running in this process, macOS, Windows or iOS.
+    func running(_ name: String) -> RunningMachine? { runtimes[name] ?? windows[name] ?? phones[name] }
+    var runningMachines: [RunningMachine] {
+        (Array(runtimes.values) as [RunningMachine] + Array(windows.values) + Array(phones.values)).sorted { $0.name < $1.name }
+    }
     func isWindows(_ name: String) -> Bool { machine(name)?.isWindows == true }
+    /// Windows or iOS: not a virtual Mac, so not counted toward Apple's limit of two.
+    func notMac(_ name: String) -> Bool { machine(name).map { $0.guest != .macOS } ?? false }
     /// Machines being made (the New sheet): each card shows its progress.
     private(set) var installs: [String: InstallJob] = [:]
     var executable = URL(fileURLWithPath: "/")
@@ -111,7 +117,7 @@ final class MachineLibrary {
         for job in installs.values where !found.contains(where: { $0.name == job.name }) { found.append(job.placeholder) }
         for job in waitingJobs where !found.contains(where: { $0.name == job.name }) { found.append(job.placeholder) }
         found.sort { ($0.name == "default" ? 0 : 1, $0.name) < ($1.name == "default" ? 0 : 1, $1.name) }
-        let lockedElsewhere = Set(found.filter { running($0.name) == nil && ($0.installed || !$0.isWindows) && isLockedElsewhere($0.name) }.map(\.name))
+        let lockedElsewhere = Set(found.filter { running($0.name) == nil && ($0.installed || $0.guest == .macOS) && isLockedElsewhere($0.name) }.map(\.name))
         let changed = found.map(\.name) != machines.map(\.name) || lockedElsewhere != elsewhere
             || zip(found, machines).contains { $0.displayName != $1.displayName || $0.installed != $1.installed || $0.osVersion != $1.osVersion }
         let freedElsewhere = !elsewhere.subtracting(lockedElsewhere).isEmpty
@@ -133,9 +139,9 @@ final class MachineLibrary {
     }
 
     /// Virtual Macs on, here or in another Sparehost process: Apple counts them all (Windows machines not).
-    var onCount: Int { runtimes.count + elsewhere.subtracting(runtimes.keys).filter { !isWindows($0) }.count }
+    var onCount: Int { runtimes.count + elsewhere.subtracting(runtimes.keys).filter { !notMac($0) }.count }
     /// Setups running now: installing macOS runs a virtual Mac, so each counts toward Apple's two.
-    var settingUpCount: Int { installs.values.filter { $0.isRunning && !$0.isWindows }.count }
+    var settingUpCount: Int { installs.values.filter { $0.isRunning && !$0.notMac }.count }
     /// Starts asked for but not running yet (SparehostApp.start runs them a moment later): each holds a place already.
     private var reserved: Set<String> = []
     func reserve(_ name: String) { reserved.insert(name) }
@@ -143,8 +149,8 @@ final class MachineLibrary {
     func isReserved(_ name: String) -> Bool { reserved.contains(name) }
     /// Room to start (or set up) one more; `name`'s own reservation doesn't count against it.
     func hasPlace(for name: String? = nil) -> Bool {
-        if let name, isWindows(name) { return true }
-        let held = reserved.subtracting(runtimes.keys).subtracting(elsewhere).subtracting(name.map { [$0] } ?? []).filter { !isWindows($0) }
+        if let name, notMac(name) { return true }
+        let held = reserved.subtracting(runtimes.keys).subtracting(elsewhere).subtracting(name.map { [$0] } ?? []).filter { !notMac($0) }
         return RunLimit.canStart(running: onCount + held.count, settingUp: settingUpCount)
     }
     var canStartAnother: Bool { hasPlace() }
@@ -253,7 +259,9 @@ final class MachineLibrary {
 
     func start(_ name: String) async throws {
         guard running(name) == nil else { return }
-        if (machine(name) ?? (try? store.load(name)))?.isWindows == true { return try await startWindows(name) }
+        let kind = (machine(name) ?? (try? store.load(name)))?.guest
+        if kind == .windows { return try await startWindows(name) }
+        if kind == .ios { return try await startIOS(name) }
         // 1.1.4: macOS asks about the microphone once, before the first virtual Mac that hears it starts.
         if SparehostPrefs.bool(vm: name, "microphone", default: true), MicrophoneAccess.state == .notAsked {
             await MicrophoneAccess.settle()
@@ -304,6 +312,7 @@ final class MachineLibrary {
         do { try await runtime.start() }
         catch {
             if windows[name] === runtime { windows[name] = nil }
+        if phones[name] === runtime { phones[name] = nil }
             post(name)
             throw error
         }
@@ -311,6 +320,32 @@ final class MachineLibrary {
         markUsed(name)
         startThumbnailTimer()
         Task { @MainActor [weak self] in try? await Task.sleep(nanoseconds: 30_000_000_000); self?.captureThumbnail(name) }
+    }
+
+    private func startIOS(_ name: String) async throws {
+        reload()
+        if elsewhere.contains(name) { throw Failure("“\(title(name))” is already running in another Sparehost window.") }
+        let machine = try store.load(name)
+        guard machine.installed else { throw Failure("“\(title(name))” isn't set up yet.") }
+        let directory = try store.directory(name)
+        let runtime = try IOSRuntime(machine: machine, directory: directory, log: VMLog.writer(for: directory, inApp: isApp))
+        runtime.onStop = { [weak self] runtime, error in self?.didStop(runtime, error) }
+        runtime.onShow = { [weak self] in self?.show(name) }
+        runtime.onSlowStop = { MachineWindowController.containing(name)?.askAboutSlowStop(name) }
+        runtime.onHide = { MachineWindowController.containing(name)?.window?.orderOut(nil); NSApp.hide(nil) }
+        runtime.onModel = { [weak self] in self?.reload(); MachineWindowController.containing(name)?.deviceChanged(name) }
+        phones[name] = runtime
+        post(name)
+        do { try await runtime.start() }
+        catch {
+            if phones[name] === runtime { phones[name] = nil }
+            post(name)
+            throw error
+        }
+        post(name)
+        markUsed(name)
+        startThumbnailTimer()
+        Task { @MainActor [weak self] in try? await Task.sleep(nanoseconds: 5_000_000_000); self?.captureThumbnail(name) }
     }
 
     /// Virtual Macs made before 2.0 (like "default") don't say which macOS they run, and a macOS update inside changes it:
@@ -355,6 +390,7 @@ final class MachineLibrary {
         let name = runtime.name
         if runtimes[name] === runtime { runtimes[name] = nil }
         if windows[name] === runtime { windows[name] = nil }
+        if phones[name] === runtime { phones[name] = nil }
         guard isApp else { exit(error == nil ? 0 : 1) }   // `sparehost start`: the process ends with its virtual Mac
         markUsed(name)
         if runningMachines.isEmpty { thumbnailTimer?.invalidate(); thumbnailTimer = nil }
@@ -386,7 +422,7 @@ final class MachineLibrary {
     func install(_ job: InstallJob) {
         guard installs[job.name] == nil else { return }
         // Installing macOS runs it: with two places taken, Home asks which one to shut down first.
-        guard job.isWindows || canStartAnother else { SparehostApp.shared.askToFree(title: job.title, job: job); return }
+        guard job.notMac || canStartAnother else { SparehostApp.shared.askToFree(title: job.title, job: job); return }
         installs[job.name] = job
         SparehostPrefs.defaults.set(job.arguments, forKey: SparehostPrefs.key(job.name, "install"))
         job.onChange = { [weak self] in self?.post(job.name) }
@@ -400,7 +436,7 @@ final class MachineLibrary {
                 post(job.name)
                 // It takes the place its setup held, before anything waiting.
                 SparehostApp.shared.open(job.name, start: true, show: true)
-                if !job.isWindows, SparehostPrefs.bool(vm: job.name, "setUpForMe", default: false) { FirstSetupJob.run(job.name) }
+                if !job.notMac, SparehostPrefs.bool(vm: job.name, "setUpForMe", default: false) { FirstSetupJob.run(job.name) }
             } else {
                 post(job.name)
             }
@@ -433,7 +469,7 @@ final class MachineLibrary {
             }
             return
         }
-        guard job.isWindows || canStartAnother else { SparehostApp.shared.askToFree(title: job.title, job: job); return }
+        guard job.notMac || canStartAnother else { SparehostApp.shared.askToFree(title: job.title, job: job); return }
         job.run(executable: executable, root: store.root)
         post(name)
     }

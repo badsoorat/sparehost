@@ -19,6 +19,12 @@ final class AgentServer {
     Take another screenshot after actions to check the result. If the guest is at its login \
     screen or a macOS permission prompt appears, ask the user to handle it.
     """
+    static let iosInstructions = """
+    Controls a simulated iPhone or iPad (Apple's iOS Simulator), not the user's own desktop. Call `screenshot` first; every \
+    x/y is a pixel in that screenshot (top-left origin). `click` is a tap, a right click is touch and hold, `drag` is a \
+    swipe and `scroll` drags the page. `key` with `home` goes to the Home Screen, `lock` presses the side button. Typing \
+    uses a US keyboard. There is no App Store: if iOS asks for an Apple Account or a password, ask the user.
+    """
     static let windowsInstructions = """
     Controls a separate Windows 11 virtual machine, not the user's own desktop. Call `screenshot` first; every \
     x/y is a pixel in that screenshot (top-left origin), which equals the Windows screen's pixels. \
@@ -26,7 +32,8 @@ final class AgentServer {
     shortcuts use ctrl (ctrl+c). Scrolling is up and down only. If Windows asks for a password, \
     a licence or a permission, ask the user to handle it.
     """
-    private var isWindows: Bool { (try? store.load(name))?.isWindows == true }
+    private var isWindows: Bool { (try? store.load(name))?.guest != .macOS && (try? store.load(name)) != nil }
+    private var isIOS: Bool { (try? store.load(name))?.isIOS == true }
 
     private static func schema(_ properties: [String: Any], required: [String] = []) -> [String: Any] {
         ["type": "object", "properties": properties, "required": required, "additionalProperties": false]
@@ -67,7 +74,7 @@ final class AgentServer {
                     "protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18",
                     "capabilities": ["tools": [:]],
                     "serverInfo": ["name": "sparehost", "version": sparehostVersion],
-                    "instructions": isWindows ? Self.windowsInstructions : Self.instructions]])
+                    "instructions": isIOS ? Self.iosInstructions : isWindows ? Self.windowsInstructions : Self.instructions]])
             case "ping": send(["jsonrpc": "2.0", "id": id, "result": [:]])
             case "tools/list": send(["jsonrpc": "2.0", "id": id, "result": ["tools": Self.tools]])
             case "tools/call":

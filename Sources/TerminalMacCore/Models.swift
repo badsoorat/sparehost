@@ -66,24 +66,32 @@ public struct Machine: Codable {
     public var osBuild: String?
     /// What it runs; nil (every machine.json from before 1.2.0) is macOS. Read it through `guest` (GuestOS.swift).
     public var os: GuestOS?
+    /// iOS only: the device model it shows now, as Xcode names it ("com.apple.CoreSimulator.SimDeviceType.iPhone-17"), and
+    /// that model's name ("iPhone 17"). Each model gets its own simulated device, kept in the machine's folder.
+    public var device: String?
+    public var deviceName: String?
     /// What its tab says: the name it was given, else its macOS ("macOS Tahoe"), else "macOS" for the first virtual
     /// Mac ("default" is never shown) or its folder name. A Windows one says "Windows 11".
     public var title: String {
         if let displayName, !displayName.trimmingCharacters(in: .whitespaces).isEmpty { return displayName }
         if isWindows { return WindowsName.title }
+        if isIOS { return deviceName.map { $0.hasPrefix("iPad") ? "iPad" : "iPhone" } ?? "iPhone" }
         if let osVersion, let major = Int(osVersion.split(separator: ".").first ?? "") { return MacOSName.title(major: major) }
         return name == "default" ? "macOS" : name
     }
     /// "macOS Tahoe 26.6.2", "Windows 11 26H2", or nil before the version is known.
     public var versionTitle: String? {
         if isWindows { return WindowsName.full(build: osBuild) }
+        if isIOS { return osVersion.map { "iOS \($0)" } }
         return osVersion.map { MacOSName.full(version: MacOSVersion($0)?.description ?? $0) }
     }
     public init(name: String, cpu: Int, memoryGiB: Int, diskGiB: Int, width: Int = 1280, height: Int = 800, network: Bool = true, installed: Bool = false, scale: Int? = nil,
-                displayName: String? = nil, osVersion: String? = nil, osBuild: String? = nil, os: GuestOS? = nil) {
+                displayName: String? = nil, osVersion: String? = nil, osBuild: String? = nil, os: GuestOS? = nil,
+                device: String? = nil, deviceName: String? = nil) {
         self.name = name; self.cpu = cpu; self.memoryGiB = memoryGiB; self.diskGiB = diskGiB
         self.width = width; self.height = height; self.network = network; self.installed = installed; self.scale = scale
         self.displayName = displayName; self.osVersion = osVersion; self.osBuild = osBuild; self.os = os
+        self.device = device; self.deviceName = deviceName
     }
 }
 

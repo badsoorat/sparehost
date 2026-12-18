@@ -152,6 +152,7 @@ struct SystemTiles: View {
             tile(.macOS, "macOS", "From Apple, free", "desktopcomputer")
             tile(.windows, "Windows 11", WindowsEngine.isHere ? "Your own licence" : "Not in this copy", "laptopcomputer")
                 .disabled(!WindowsEngine.isHere)
+            tile(.ios, "iOS", "Apple's simulator, free", "iphone")
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("System")

@@ -81,7 +81,7 @@ final class HomeModel: ObservableObject {
                         size: HomeSummary.gb(used[name] ?? 0), thumbnail: thumbnail, thumbnailStamp: stamp,
                         progress: failed == nil ? job?.progress.percent.map { $0 / 100 } : nil,
                         progressNote: failed == nil ? job.map { [$0.progress.status, $0.progress.amount].compactMap { $0 }.joined(separator: " · ") } : nil,
-                        failed: failed, waiting: library.isWaiting(name), system: machine.isWindows ? "Windows" : "macOS")
+                        failed: failed, waiting: library.isWaiting(name), system: machine.isWindows ? "Windows" : machine.isIOS ? "iOS" : "macOS")
         }
         let running = cards.filter { $0.state.isOn || ($0.state == .installing && $0.failed == nil) }.count
         summary = HomeSummary.line(count: library.machines.count, usedBytes: used.values.reduce(0, +), freeBytes: library.freeSpace,
@@ -194,11 +194,11 @@ final class HomeModel: ObservableObject {
         guard let window = owner?.window, let waiter = name ?? job?.name else { return }
         if let existing = window.attachedSheet { window.endSheet(existing) }
         // Windows machines don't count toward Apple's two, so shutting one down frees nothing.
-        let on = library.machines.filter { !$0.isWindows }.map(\.name).filter { library.state($0).isOn }
+        let on = library.machines.filter { $0.guest == .macOS }.map(\.name).filter { library.state($0).isOn }
         let running = on.filter { library.state($0) != .stopping }
         // Places held by something that will end by itself: a setup, or a virtual Mac already shutting down.
         let busy = on.filter { library.state($0) == .stopping }.map { FreeAPlaceView.Busy(title: library.title($0), detail: "Shutting down…") }
-            + library.installs.values.filter { $0.isRunning && !$0.isWindows }.map { FreeAPlaceView.Busy(title: $0.title, detail: "Setting up") }
+            + library.installs.values.filter { $0.isRunning && !$0.notMac }.map { FreeAPlaceView.Busy(title: $0.title, detail: "Setting up") }
         func wait() { if let name { library.startWhenFree(name, show: show) } else if let job { library.installWhenFree(job) } }
         // Nothing to pick: it waits from now and goes when one of them is done.
         if running.isEmpty { wait() }
@@ -515,8 +515,9 @@ struct CardThumbnail: View {
             .aspectRatio(16 / 10, contentMode: .fit)
             .overlay {
                 ZStack {
-                    if card.isOff {
-                        OffFace(picture: soft, system: card.system).transition(.opacity)
+                    if card.isOff || (card.system == "iOS" && card.state.isOn) {
+                        // An iPhone's tall screen doesn't fill a wide card: its card shows the logo while it runs too.
+                        OffFace(picture: card.system == "iOS" ? (soft ?? image) : soft, system: card.system).transition(.opacity)
                     } else if let image {
                         Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).id(card.thumbnailStamp).transition(.opacity)
                     } else {
@@ -540,7 +541,7 @@ struct CardThumbnail: View {
             .animation(.easeInOut(duration: 0.25), value: card.isOff)
             .task(id: card.thumbnailStamp) { image = await ThumbnailCache.image(card.thumbnail, stamp: card.thumbnailStamp) }
             .task(id: SoftKey(stamp: card.thumbnailStamp, off: card.isOff)) {
-                if card.isOff { soft = await ThumbnailCache.soft(card.thumbnail, stamp: card.thumbnailStamp) }
+                if card.isOff || card.system == "iOS" { soft = await ThumbnailCache.soft(card.thumbnail, stamp: card.thumbnailStamp) }
             }
     }
 
@@ -709,11 +710,15 @@ struct OffFace: View {
         }
     }
 
+    /// The Apple logo carries its system's name under it ("macOS" or "iOS"), so a virtual Mac and an iPhone tell apart at a glance; Windows' own logo says enough.
     @ViewBuilder private func logo(_ size: CGFloat) -> some View {
         if system == "Windows" {
             WindowsLogo().frame(width: size * 0.84, height: size * 0.84)   // solid squares look bigger than the apple
         } else {
-            Image(systemName: "apple.logo").font(.system(size: size))
+            VStack(spacing: size * 0.12) {
+                Image(systemName: "apple.logo").font(.system(size: size * 0.9))
+                Text(system).font(.system(size: max(12, size * 0.36), weight: .semibold))
+            }
         }
     }
 }

@@ -23,6 +23,8 @@ final class InstallJob {
     private(set) var arguments: [String]
     let placeholder: Machine
     var isWindows: Bool { placeholder.isWindows }
+    /// Not a virtual Mac (Windows or an iPhone): doesn't count toward Apple's two, and has no macOS first setup.
+    var notMac: Bool { placeholder.guest != .macOS }
     private(set) var progress: SetupProgress
     private(set) var failed: String?
     private var process: Process?
@@ -52,7 +54,7 @@ final class InstallJob {
         progress = SetupProgress(macOS: placeholder.versionTitle ?? "macOS")
         let process = Process()
         process.executableURL = executable
-        process.arguments = (isWindows ? ["create", name, "--windows"] : ["up", name, "--install-only"]) + arguments
+        process.arguments = (isWindows ? ["create", name, "--windows"] : placeholder.isIOS ? ["create", name, "--ios"] : ["up", name, "--install-only"]) + arguments
         var environment = ProcessInfo.processInfo.environment
         environment["SPAREHOST_HOME"] = root.path
         process.environment = environment
@@ -151,6 +153,15 @@ final class NewMachineModel: ObservableObject {
     private func followName() {
         if !nameEdited || name.trimmingCharacters(in: .whitespaces).isEmpty { name = defaultName; nameEdited = false }
     }
+    func followIOSName() { followName() }
+    /// The iOS tile's own part (IOSSheet.swift).
+    /// The iOS tile's own choices. What changes there changes this sheet too, so its Create button follows them.
+    lazy var ios: IOSNewModel = {
+        let part = IOSNewModel()
+        iosChanges = part.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        return part
+    }()
+    private var iosChanges: AnyCancellable?
     /// Home makes it (MachineLibrary.install), or waits for a free place first.
     var onCreate: (InstallJob) -> Void = { MachineLibrary.shared.install($0) }
     /// Opens Microsoft's page and calls back with the link made there.
@@ -187,6 +198,9 @@ final class NewMachineModel: ObservableObject {
 
     /// "macOS Tahoe", then "macOS Tahoe 2", "macOS Tahoe 3"…
     var defaultName: String {
+        if system == .ios {
+            return NameMaker.unique(ios.model?.isPad == true ? "iPad" : "iPhone", taken: Set(library.machines.map(\.title)))
+        }
         if system == .windows { return NameMaker.unique(WindowsName.title, taken: Set(library.machines.map(\.title))) }
         guard let selected else { return "" }
         return NameMaker.unique(selected.short, taken: Set(library.machines.map(\.title)))
@@ -302,6 +316,7 @@ final class NewMachineModel: ObservableObject {
     var bothRunning: Bool { !library.canStartAnother }
 
     var canCreate: Bool {
+        if system == .ios { return ios.canCreate && !name.trimmingCharacters(in: .whitespaces).isEmpty }
         guard let plan, system == .windows || (!loading && selected != nil), !name.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         if case .notEnoughDisk = plan.disk { return false }
         if case .notEnoughMemory = plan.memory { return false }
@@ -309,9 +324,11 @@ final class NewMachineModel: ObservableObject {
     }
 
     func create() {
-        guard canCreate, let plan else { return }
+        guard canCreate else { return }
         let title = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
         let id = Self.folderName(for: title, taken: Set(library.machines.map(\.name)))
+        if system == .ios { createIOS(title: title, name: id); return }
+        guard let plan else { return }
         if system == .windows { createWindows(title: title, name: id, plan: plan); return }
         guard let selected else { return }
         var arguments = ["--display-name", title, "--memory", String(plan.memoryGiB), "--cpus", String(plan.cores), "--fit"]
@@ -352,6 +369,7 @@ struct NewMachineView: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(model.heading).font(.headline).padding(.horizontal, 20).padding(.top, 18)
             SystemTiles(model: model).padding(.horizontal, 20).padding(.top, 14)
+            if model.system == .ios { IOSSheetPart(model: model.ios, sheet: model) } else {
             Form {
                 Section {
                     TextField("Name", text: Binding(get: { model.name }, set: { value in
@@ -402,6 +420,7 @@ struct NewMachineView: View {
             }
             .formStyle(.grouped)
             .scrollDisabled(true)
+            }
             HStack {
                 HelpLink { SparehostApp.shared.showHelp(nil) }
                 Spacer()

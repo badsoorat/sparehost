@@ -263,6 +263,7 @@ final class MachineSettingsModel: ObservableObject {
     @Published var isOn = false
     /// A Windows machine has Sync clipboard, two of the inside switches, Sound and its sizes.
     @Published var isWindows = false
+    @Published var isIOS = false
     @Published var syncClipboard = false
     /// 1.1.4: this Mac's speakers and microphone, read when it starts.
     @Published var sound = true
@@ -297,6 +298,7 @@ final class MachineSettingsModel: ObservableObject {
         title = machine.title
         version = machine.versionTitle
         isWindows = machine.isWindows
+        isIOS = machine.isIOS
         isOn = library.running(name) != nil
         syncClipboard = SparehostPrefs.bool(vm: name, "syncClipboard", default: false)
         sound = SparehostPrefs.bool(vm: name, "sound", default: true)
@@ -535,7 +537,16 @@ final class MachineSettingsModel: ObservableObject {
 struct MachinePane: View {
     @ObservedObject var model: MachineSettingsModel
     var body: some View {
-        if model.isWindows { windows } else { mac }
+        if model.isIOS {
+            Form {
+                Section {
+                    LabeledContent("Device", value: MachineLibrary.shared.machine(model.name)?.deviceName ?? "iPhone")
+                    LabeledContent("System", value: model.version ?? "iOS")
+                } footer: {
+                    Text("Apple's simulator, from Xcode. Switch the device with the menu in its window. Each device keeps its own apps.")
+                }
+            }.formStyle(.grouped)
+        } else if model.isWindows { windows } else { mac }
     }
 
     /// A Windows machine's: Sync clipboard, two of the inside switches, Sound and its sizes.
