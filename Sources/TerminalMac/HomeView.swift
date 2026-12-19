@@ -735,6 +735,46 @@ struct WindowsLogo: Shape {
     }
 }
 
+/// The one mark for a machine's system wherever a machine appears, so it reads the same as its card: Apple's logo for
+/// macOS and iOS where the system's name is beside it, Windows' four panes, and an iPhone where there is no room for a
+/// name (the Settings list, the Window menu).
+struct SystemMark: View {
+    let system: GuestOS
+    var size: CGFloat = 16
+    /// No name beside it: an iPhone shows as an iPhone, not as a second Apple logo.
+    var compact = false
+
+    var body: some View {
+        Group {
+            switch system {
+            case .windows: WindowsLogo().frame(width: size * 0.78, height: size * 0.78)   // squares look bigger than the apple
+            case .ios where compact: Image(systemName: "iphone").font(.system(size: size * 0.9))
+            default: Image(systemName: "apple.logo").font(.system(size: size * 0.9))
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    /// The same mark as a menu item's image (a template, so the menu tints it).
+    static func menuImage(_ system: GuestOS) -> NSImage? {
+        switch system {
+        case .macOS: return NSImage(systemSymbolName: "apple.logo", accessibilityDescription: nil)
+        case .ios: return NSImage(systemSymbolName: "iphone", accessibilityDescription: nil)
+        case .windows:
+            let image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+                NSColor.black.setFill()
+                let side = rect.width * 0.8, gap = side * 0.05, pane = (side - gap) / 2
+                let x0 = rect.midX - side / 2, y0 = rect.midY - side / 2
+                for x in [0, pane + gap] { for y in [0, pane + gap] { NSRect(x: x0 + x, y: y0 + y, width: pane, height: pane).fill() } }
+                return true
+            }
+            image.isTemplate = true
+            return image
+        }
+    }
+}
+
 private struct SoftKey: Hashable { let stamp: Date?; let off: Bool }
 
 // MARK: - Two are running: shut one down

@@ -860,6 +860,7 @@ final class SettingsModel: ObservableObject {
         let name: String
         let title: String
         let isOn: Bool
+        var system: GuestOS = .macOS
         var id: String { name }
     }
     @Published var place: SettingsPlace = .general { didSet { if place != oldValue { placeChanged() } } }
@@ -871,7 +872,7 @@ final class SettingsModel: ObservableObject {
     private var library: MachineLibrary { .shared }
 
     func reload() {
-        let now = library.machines.map { Row(name: $0.name, title: $0.title, isOn: library.state($0.name).isOn) }
+        let now = library.machines.map { Row(name: $0.name, title: $0.title, isOn: library.state($0.name).isOn, system: $0.guest) }
         if now != rows { rows = now }
         // Its virtual Mac was moved to the Trash while its settings showed.
         if case .machine(let name) = place, library.machine(name) == nil { place = .general }
@@ -911,7 +912,8 @@ struct SettingsView: View {
                 Section("Virtual Machines") {
                     ForEach(model.rows) { row in
                         HStack(spacing: 8) {
-                            Label(row.title, systemImage: "macwindow").lineLimit(1)
+                            // Its system's mark, as on its card: same-named machines of different systems tell apart.
+                            Label { Text(row.title).lineLimit(1) } icon: { SystemMark(system: row.system, size: 15, compact: true).foregroundStyle(.tint) }
                             Spacer(minLength: 4)
                             if row.isOn {
                                 Circle().fill(.green).frame(width: 7, height: 7).accessibilityHidden(true)

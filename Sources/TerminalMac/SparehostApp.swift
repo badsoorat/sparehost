@@ -446,7 +446,8 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         let separator = NSMenuItem.separator(); separator.tag = 77
         menu.insertItem(separator, at: at); at += 1
         for machine in closed {
-            let entry = item("Open “\(machine.title)”", #selector(openClosedMachine(_:)), symbol: "desktopcomputer")
+            let entry = item("Open “\(machine.title)”", #selector(openClosedMachine(_:)))
+            entry.image = SystemMark.menuImage(machine.guest)   // the same mark as its card
             entry.representedObject = machine.name
             menu.insertItem(entry, at: at); at += 1
         }

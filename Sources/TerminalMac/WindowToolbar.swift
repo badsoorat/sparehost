@@ -328,6 +328,9 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
         applyFollow()
         let on = view != nil
         for item in keyToolbarItems { item.isEnabled = on }
+        // ‹ › ▦ move a virtual Mac's desktops: a Windows tab has none to move, so they go rather than sit dimmed.
+        let mac = vmName.flatMap { MachineLibrary.shared.machine($0) }.map { $0.guest == .macOS } ?? true
+        if #available(macOS 15.0, *) { for item in keyToolbarItems { item.isHidden = !mac } }
         buttons.forEach { $0.isEnabled = on }
         if let group = clipboardItem {
             group.isEnabled = clipboard != nil
@@ -392,11 +395,12 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
             return group
         }
         if id == Self.micItemID, mic != nil || !ownsToolbar {
-            // Like Sync clipboard: Apple's toolbar toggle, drawn selected while the microphone is muted.
+            // Like Share camera and Sync clipboard: Apple's toolbar toggle, drawn selected while it is on (the virtual
+            // Mac hears this Mac's microphone), so all three read the same way: highlighted means it is going in.
             let group = NSToolbarItemGroup(itemIdentifier: id, images: [Self.micImage(muted: false)],
-                                           selectionMode: .selectAny, labels: ["Mute microphone"],
+                                           selectionMode: .selectAny, labels: ["Microphone"],
                                            target: self, action: #selector(micPressed(_:)))
-            group.label = "Mute microphone"
+            group.label = "Microphone"
             group.autovalidates = false
             group.subitems.forEach { $0.autovalidates = false }
             micItem = group
@@ -570,7 +574,7 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     }
 
     private func show(micMuted muted: Bool, in group: NSToolbarItemGroup) {
-        group.setSelected(muted, at: 0)
+        group.setSelected(mic != nil && !muted, at: 0)   // selected = on, like the camera and the clipboard (none: not on)
         group.subitems.first?.image = Self.micImage(muted: muted)
         group.subitems.first?.toolTip = micTip(muted: muted)
     }
@@ -585,7 +589,7 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
 
     @objc private func micPressed(_ sender: NSToolbarItemGroup) {
         guard let mic, !micBusy else { show(micMuted: mic?.isMuted() ?? false, in: sender); return }
-        let muted = sender.isSelected(at: 0)
+        let muted = !sender.isSelected(at: 0)
         let target = vmName
         micBusy = true
         micProblem = nil

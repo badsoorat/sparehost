@@ -18,6 +18,8 @@ import ClipboardSync
 @MainActor
 final class StoppedModel: ObservableObject {
     @Published var title = ""
+    /// Its system, for the mark above its name (the same as its card's).
+    @Published var system: GuestOS = .macOS
     @Published var detail = ""
     @Published var button: String? = "Start"
     @Published var busy = false
@@ -32,7 +34,7 @@ struct StoppedView: View {
     @ObservedObject var model: StoppedModel
     var body: some View {
         ContentUnavailableView {
-            Label(model.title, systemImage: "desktopcomputer")
+            Label { Text(model.title) } icon: { SystemMark(system: model.system, size: 44, compact: true).foregroundStyle(.secondary) }
         } description: {
             Text(model.detail)
         } actions: {
@@ -343,6 +345,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         }
         bar.retarget(view: nil, sharp: false, clipboard: nil, mic: nil, vmName: name)
         stoppedModel.title = library.title(name)
+        stoppedModel.system = library.machine(name)?.guest ?? .macOS
         let version = library.machine(name)?.versionTitle
         stoppedModel.busy = starting.contains(name)
         stoppedModel.progress = nil

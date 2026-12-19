@@ -149,20 +149,21 @@ struct SystemTiles: View {
     @ObservedObject var model: NewMachineModel
     var body: some View {
         HStack(spacing: 10) {
-            tile(.macOS, "macOS", "From Apple, free", "desktopcomputer")
-            tile(.windows, "Windows 11", WindowsEngine.isHere ? "Your own licence" : "Not in this copy", "laptopcomputer")
+            // The same marks as the cards on Home (Apple's logo with "macOS" or "iOS" under it, Windows' panes).
+            tile(.macOS, "macOS", "From Apple, free")
+            tile(.windows, "Windows 11", WindowsEngine.isHere ? "Your own licence" : "Not in this copy")
                 .disabled(!WindowsEngine.isHere)
-            tile(.ios, "iOS", "Apple's simulator, free", "iphone")
+            tile(.ios, "iOS", "Apple's simulator, free")
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("System")
     }
 
-    private func tile(_ system: GuestOS, _ title: String, _ detail: String, _ symbol: String) -> some View {
+    private func tile(_ system: GuestOS, _ title: String, _ detail: String) -> some View {
         let on = model.system == system
         return Button { model.system = system } label: {
             VStack(spacing: 3) {
-                Image(systemName: symbol).font(.system(size: 22, weight: .light)).frame(height: 28)
+                SystemMark(system: system, size: 24).frame(height: 28)
                     .foregroundStyle(on ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
                 Text(title).font(.headline)
                 Text(detail).font(.subheadline).foregroundStyle(.secondary)
