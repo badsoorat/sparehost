@@ -54,7 +54,7 @@ final class InstallJob {
         progress = SetupProgress(macOS: placeholder.versionTitle ?? "macOS")
         let process = Process()
         process.executableURL = executable
-        process.arguments = (isWindows ? ["create", name, "--windows"] : placeholder.isIOS ? ["create", name, "--ios"] : ["up", name, "--install-only"]) + arguments
+        process.arguments = (isWindows ? ["create", name, "--windows"] : placeholder.isIOS ? ["create", name, "--ios"] : placeholder.isAndroid ? ["create", name, "--android"] : ["up", name, "--install-only"]) + arguments
         var environment = ProcessInfo.processInfo.environment
         environment["SPAREHOST_HOME"] = root.path
         process.environment = environment
@@ -162,6 +162,13 @@ final class NewMachineModel: ObservableObject {
         return part
     }()
     private var iosChanges: AnyCancellable?
+    /// The Android tile's own choices (AndroidSheet.swift).
+    lazy var android: AndroidNewModel = {
+        let part = AndroidNewModel()
+        androidChanges = part.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        return part
+    }()
+    private var androidChanges: AnyCancellable?
     /// Home makes it (MachineLibrary.install), or waits for a free place first.
     var onCreate: (InstallJob) -> Void = { MachineLibrary.shared.install($0) }
     /// Opens Microsoft's page and calls back with the link made there.
@@ -200,6 +207,9 @@ final class NewMachineModel: ObservableObject {
     var defaultName: String {
         if system == .ios {
             return NameMaker.unique(ios.model?.isPad == true ? "iPad" : "iPhone", taken: Set(library.machines.map(\.title)))
+        }
+        if system == .android {
+            return NameMaker.unique(android.device.isTablet ? "Android tablet" : "Android phone", taken: Set(library.machines.map(\.title)))
         }
         if system == .windows { return NameMaker.unique(WindowsName.title, taken: Set(library.machines.map(\.title))) }
         guard let selected else { return "" }
@@ -317,6 +327,7 @@ final class NewMachineModel: ObservableObject {
 
     var canCreate: Bool {
         if system == .ios { return ios.canCreate && !name.trimmingCharacters(in: .whitespaces).isEmpty }
+        if system == .android { return android.canCreate && !name.trimmingCharacters(in: .whitespaces).isEmpty }
         guard let plan, system == .windows || (!loading && selected != nil), !name.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         if case .notEnoughDisk = plan.disk { return false }
         if case .notEnoughMemory = plan.memory { return false }
@@ -328,6 +339,7 @@ final class NewMachineModel: ObservableObject {
         let title = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
         let id = Self.folderName(for: title, taken: Set(library.machines.map(\.name)))
         if system == .ios { createIOS(title: title, name: id); return }
+        if system == .android { createAndroid(title: title, name: id); return }
         guard let plan else { return }
         if system == .windows { createWindows(title: title, name: id, plan: plan); return }
         guard let selected else { return }
@@ -369,7 +381,8 @@ struct NewMachineView: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(model.heading).font(.headline).padding(.horizontal, 20).padding(.top, 18)
             SystemTiles(model: model).padding(.horizontal, 20).padding(.top, 14)
-            if model.system == .ios { IOSSheetPart(model: model.ios, sheet: model) } else {
+            if model.system == .ios { IOSSheetPart(model: model.ios, sheet: model) }
+            else if model.system == .android { AndroidSheetPart(model: model.android, sheet: model) } else {
             Form {
                 Section {
                     TextField("Name", text: Binding(get: { model.name }, set: { value in
@@ -430,7 +443,7 @@ struct NewMachineView: View {
             .controlSize(.large)
             .padding(.horizontal, 20).padding(.bottom, 20)
         }
-        .frame(width: 480)
+        .frame(width: 520)
         .fixedSize(horizontal: false, vertical: true)
     }
 

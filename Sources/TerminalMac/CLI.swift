@@ -46,6 +46,8 @@ final class CLI {
             print(destination.path)
         case "create" where tail.contains("--windows"): try await createWindows(tail)
         case "create" where tail.contains("--ios"): try await createIOS(tail)
+        case "create" where tail.contains("--android"): try await createAndroid(tail)
+        case "adb": try await adbCommand(tail)
         case "create":
             let args = try Arguments(tail, flags: ["offline", "standard", "fit"], options: ["ipsw", "cpus", "memory", "disk", "width", "height", "display-name"])
             try await VirtualMachines.create(args, store: store)
@@ -266,7 +268,7 @@ final class CLI {
         return true
     }
     static let help = """
-    sparehost (Sparehost) — separate macOS and Windows desktops for computer-use agents
+    sparehost (Sparehost) — separate macOS and Windows desktops, and phones, for computer-use agents
     Based on terminal-mac 0.2.0 by Govijr (MIT licence)
 
     up [NAME]                   Download, install, boot and open your virtual Mac
@@ -282,6 +284,12 @@ final class CLI {
       [--cpus 4 --memory 4 --disk 64 --width 1280 --height 800 --offline]
       [--standard]                1x display; new VMs default to sharp 2x HiDPI
     create NAME --ios [--version 26.5] [--device "iPhone 17"]
+                                Make an iPhone or iPad from this Mac's Xcode
+    create NAME --android [--version 14] [--device "Pixel 8"]
+                                Make an Android phone with Google Play, from Google's emulator
+      [--display-name NAME --memory 3 --disk 16]  (agree to Google's terms in the app first)
+    adb NAME [ARGUMENTS…]       A running Android phone's adb path and device id as JSON;
+                                with arguments, runs adb on it (adb NAME shell input tap 10 20)
     create NAME --windows --iso PATH | --iso-url URL
                                 Install Windows 11 for Arm64 with no window (your own licence);
       [--sha256 HASH]           the disc is Microsoft's, from their Windows 11 Arm64 download page
@@ -295,7 +303,7 @@ final class CLI {
     show|hide [NAME]             Show or hide the native VM window
     status|pause|resume [NAME]   Manage the VM
     stop [NAME] [--force]        Request guest shutdown (or immediately power off)
-    ls                          List VMs as JSON, each with its os (macos or windows)
+    ls                          List VMs as JSON, each with its os (macos, windows, ios or android)
     doctor                      Check host support and bundled guest tools
 
     action [NAME] status
@@ -304,7 +312,8 @@ final class CLI {
     action [NAME] move X Y
     action [NAME] drag X Y X2 Y2
     action [NAME] type 'text'
-    action [NAME] key cmd+space    (Windows: win, win+r, ctrl+alt+delete)
+    action [NAME] key cmd+space    (Windows: win, win+r, ctrl+alt+delete; phones: home, lock;
+                                Android also back, recents)
     action [NAME] scroll --dy -300 [--dx 0 --x 640 --y 400]
 
     settings [NAME]             Sparehost's settings, or one virtual machine's, as JSON
@@ -312,7 +321,8 @@ final class CLI {
                                 screen sharp|standard (while it's off); while it runs: mute (its microphone, live)
                                 and share-camera (this Mac's camera, live).
                                 A Windows machine has clipboard, sound, passwordless and awake
-    set NAME memory GB          Either kind's memory, such as 8; applies the next time it starts
+                                An Android phone has sound
+    set NAME memory GB          A desktop's or an Android phone's memory, such as 8; applies the next time it starts
     set SETTING on|off          Sparehost's: toolbar-in-full-screen, ask-before-closing-tab,
                                 check-updates, install-updates
     updates [--check]           Version and update settings; --check checks now (app open)

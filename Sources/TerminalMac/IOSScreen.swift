@@ -239,7 +239,7 @@ final class IOSScreenView: NSView {
     private let screenLayer = CALayer()
     private let note = NSTextField(labelWithString: "")
     private let spinner = NSProgressIndicator()
-    var link: SimulatorLink? {
+    var link: (any PhoneLink)? {
         didSet {
             link?.onFrame = { [weak self] in self?.showFrame() }
             showFrame()
@@ -398,6 +398,7 @@ final class IOSScreenView: NSView {
         let c = event.charactersIgnoringModifiers?.lowercased() ?? ""
         if mods == .command || mods == [.command, .shift] { if ["1", "2", "3", "0", "=", "+", "-", "l"].contains(c) { return true } }
         if mods == [.command, .shift], c == "s" { return true }
+        if mods == .command, c == "[" { return true }   // Back, on an Android phone
         if mods == [.command, .option], c == "t" || c == "†" { return true }
         return false
     }

@@ -7,12 +7,17 @@ public enum GuestOS: String, Codable, Equatable, Sendable {
     case windows
     /// Apple's iOS Simulator, from the person's own Xcode (update 10): not a virtual machine but a simulated iPhone or iPad.
     case ios
+    /// An Android phone on Google's own Android Emulator (update 12), with Google Play.
+    case android
 }
 
 extension Machine {
     public var guest: GuestOS { os ?? .macOS }
     public var isWindows: Bool { guest == .windows }
     public var isIOS: Bool { guest == .ios }
+    public var isAndroid: Bool { guest == .android }
+    /// A phone or tablet: its screen is a phone's, and it has no pointer.
+    public var isPhone: Bool { isIOS || isAndroid }
 }
 
 /// "Windows 11 26H2" from a build number such as "26300.9457".

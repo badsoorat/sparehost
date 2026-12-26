@@ -1,4 +1,4 @@
-Sparehost __VERSION__: your virtual machines on Home, macOS, Windows 11 or an iPhone, and each one running in its own tab.
+Sparehost __VERSION__: your virtual machines on Home, macOS, Windows 11, Android or an iPhone, and each one running in its own tab.
 
 Install
 1. Drag Sparehost onto Applications.
@@ -35,6 +35,13 @@ websites (no App Store). Without Xcode, Sparehost opens its App Store page (clic
 you to agree to, and your Mac asks for its password once. Then pick a device and an iOS version: iOS 26 and 27 download from
 Apple in one click. Drag its tab out and the window becomes the phone, at its real size, as in iPhone Mirroring: point at
 it and a frame appears around it, with Home Screen and App Switcher. View has Spotlight and Larger, Actual Size, Smaller.
+
+Android phones and tablets (1.4.0): in New Virtual Machine, click Android. It is Google's own Android Emulator, with
+Google Play. Read Google's terms and click Agree (once), pick a Pixel and an Android version, and click Create: Sparehost
+downloads it from Google (about 2 GB), checks it and starts it. Sign in with a Google Account on the phone to get apps.
+It has no lock screen, stays awake and keeps its apps and sign-ins. Back, Home and Recents are in the bar over the screen;
+drag its tab out and the window becomes the phone. Google makes the emulator for developing and testing apps, and some
+apps (banking, for one) refuse to run in it. It needs about 16 GB free the first time.
 
 Windows 11 (1.2.0): in New Virtual Machine, click Windows 11, then Continue. Microsoft's own download page opens inside
 Sparehost: choose Windows 11, your language, and click their Download button. Sparehost downloads it (about 8.5 GB),
@@ -77,5 +84,7 @@ For Terminal, scripts and AI agents: Sparehost adds the sparehost command
 (in ~/.local/bin) by itself. Settings > General can remove it.
 
 Made from terminal-mac 0.2.0 by Govijr (MIT licence); updates by Sparkle (MIT licence); Windows machines run on QEMU
-(GPL 2; its source is with each release on GitHub). The licences are inside
+(GPL 2; its source is with each release on GitHub). The Android robot is reproduced or modified from work created and
+shared by Google and used according to terms described in the Creative Commons 3.0 Attribution License. Android is a
+trademark of Google LLC. The licences are inside
 the app (Contents/Resources/Licenses). Source: github.com/badsoorat/sparehost

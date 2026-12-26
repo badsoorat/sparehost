@@ -53,9 +53,20 @@ public enum SettingsCatalog {
     /// What a Windows machine has of them; the others are not there for Windows yet, or are about macOS.
     public static let onWindows: Set<String> = ["clipboard", "sound", "passwordless", "awake", "memory"]
     public static func macOnly(_ name: String) -> String { "\(name) is only for a virtual Mac. A Windows machine has: \(onWindows.sorted().joined(separator: ", "))." }
+    /// What an Android phone has of them; an iPhone or iPad has none.
+    public static let onAndroid: Set<String> = ["sound", "memory"]
     /// The settings a machine has.
     public static func machine(_ guest: GuestOS) -> [SettingInfo] {
-        all.filter { $0.scope == .machine && (guest == .macOS || onWindows.contains($0.name)) }
+        all.filter { $0.scope == .machine && refusal($0.name, guest) == nil }
+    }
+    /// Why this machine doesn't have that setting; nil when it does.
+    public static func refusal(_ name: String, _ guest: GuestOS) -> String? {
+        switch guest {
+        case .macOS: return nil
+        case .windows: return onWindows.contains(name) ? nil : macOnly(name)
+        case .ios: return "An iPhone or iPad in Sparehost has no settings yet."
+        case .android: return onAndroid.contains(name) ? nil : "An Android phone in Sparehost has: \(onAndroid.sorted().joined(separator: ", "))."
+        }
     }
 
     public static func named(_ name: String, scope: SettingInfo.Scope) throws -> SettingInfo {

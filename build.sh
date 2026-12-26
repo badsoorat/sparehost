@@ -97,6 +97,7 @@ cp -R skills/sparehost "$NEW/Contents/Resources/skills/"
 mkdir -p "$NEW/Contents/Resources/Licenses"
 cp LICENSE "$NEW/Contents/Resources/Licenses/Sparehost and terminal-mac.txt"
 cp "$SPARKLE/LICENSE" "$NEW/Contents/Resources/Licenses/Sparkle.txt"
+echo "The Android robot is reproduced or modified from work created and shared by Google and used according to terms described in the Creative Commons 3.0 Attribution License (https://creativecommons.org/licenses/by/3.0/)." > "$NEW/Contents/Resources/Licenses/Android robot.txt"
 # Help > Sparehost Help opens this; package.sh puts the same text next to the app in the disk image.
 sed "s/__VERSION__/$SPAREHOST/" "resources/Read Me.txt" > "$NEW/Contents/Resources/Read Me.txt"
 # The few short lines shown once after an update (release-notes/VERSION-short.md); the full notes are on the release page.

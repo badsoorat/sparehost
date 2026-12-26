@@ -241,9 +241,10 @@ extension NewMachineModel {
     func iosDeviceChanged() { followIOSName() }
 }
 
-/// Apple's terms for Xcode, read-only and scrollable, as Xcode's own first window shows them.
-private struct TermsBox: NSViewRepresentable {
+/// Apple's terms for Xcode, or Google's for Android, read-only and scrollable, as Xcode's own first window shows them.
+struct TermsBox: NSViewRepresentable {
     let text: String
+    var label = "Xcode's terms"
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
@@ -255,7 +256,7 @@ private struct TermsBox: NSViewRepresentable {
             view.drawsBackground = true
             view.backgroundColor = .textBackgroundColor
             view.textContainerInset = NSSize(width: 6, height: 6)
-            view.setAccessibilityLabel("Xcode's terms")
+            view.setAccessibilityLabel(label)
         }
         return scroll
     }

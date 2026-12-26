@@ -38,6 +38,8 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     private var front: MachineWindowController? { MachineWindowController.front }
     /// Menu items for an iPhone or iPad in front (View, Virtual Machine): shown only then.
     static let phoneTag = 4_127, phoneAliasTag = 4_128
+    /// Only an iPhone or iPad has these, or only an Android phone.
+    static let applePhoneTag = 4_129, androidPhoneTag = 4_130
     private weak var phoneDevicesMenu: NSMenu?
     /// The front tab's virtual Mac; nil on Home (for what acts on a virtual Mac's screen: keys, clipboard, tabs).
     private var frontName: String? { front.flatMap { $0.onHome ? nil : $0.selected } }
@@ -354,6 +356,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             ("Home Screen", #selector(phoneHomeScreen(_:)), "1", NSEvent.ModifierFlags.command, "circle.grid.3x3.fill"),
             ("App Switcher", #selector(phoneAppSwitcher(_:)), "2", .command, "iphone.app.switcher"),
             ("Spotlight", #selector(phoneSpotlight(_:)), "3", .command, "magnifyingglass"),
+            ("Back", #selector(phoneGoBack(_:)), "[", .command, "arrowtriangle.left"),
             ("-", #selector(phoneHomeScreen(_:)), "", .command, ""),
             ("Larger", #selector(phoneLarger(_:)), "+", .command, "plus.magnifyingglass"),
             ("Larger", #selector(phoneLarger(_:)), "=", .command, ""),   // Command-= too, the + key without Shift
@@ -365,7 +368,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             if title == "-" { let sep = NSMenuItem.separator(); sep.tag = Self.phoneTag; view.addItem(sep); continue }
             let entry = item(title, action, key: key, symbol: symbol.isEmpty ? nil : symbol)
             entry.keyEquivalentModifierMask = mods
-            entry.tag = key == "=" ? Self.phoneAliasTag : Self.phoneTag
+            entry.tag = key == "=" ? Self.phoneAliasTag : title == "Spotlight" ? Self.applePhoneTag : title == "Back" ? Self.androidPhoneTag : Self.phoneTag
             entry.isHidden = key == "="
             view.addItem(entry)
         }
@@ -402,7 +405,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         phoneDevicesMenu = devices
         let backItem = item("Back into Sparehost", #selector(phoneBack(_:)), symbol: "rectangle.stack")
         let phoneSep = NSMenuItem.separator()
-        for entry in [lockItem, shotItem, devicesItem, backItem, phoneSep] { entry.tag = Self.phoneTag; machine.addItem(entry) }
+        for entry in [lockItem, shotItem, devicesItem, backItem, phoneSep] { entry.tag = entry === devicesItem ? Self.applePhoneTag : Self.phoneTag; machine.addItem(entry) }
         let openItem = item("Open", #selector(openMachine(_:)), key: "o", symbol: "macwindow")
         machine.addItem(openItem)
         machine.addItem(.separator())
@@ -481,11 +484,14 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             for entry in bar.deviceMenu().items { entry.menu?.removeItem(entry); menu.addItem(entry) }
             return
         }
-        // The phone's items show only while an iPhone or iPad is in front.
+        // The phone's items show only while a phone is in front.
         let phone = front?.phoneShown != nil
         for entry in menu.items where entry.tag == Self.phoneTag || entry.tag == Self.phoneAliasTag {
             entry.isHidden = !phone || entry.tag == Self.phoneAliasTag
         }
+        let android = front?.phoneShown?.view.bar.isAndroid == true
+        for entry in menu.items where entry.tag == Self.applePhoneTag { entry.isHidden = !phone || android }
+        for entry in menu.items where entry.tag == Self.androidPhoneTag { entry.isHidden = !phone || !android }
         guard menu === windowMenu, library.isApp else { return }
         for old in menu.items where old.representedObject is String && old.action == #selector(openClosedMachine(_:)) { menu.removeItem(old) }
         while menu.items.last?.isSeparatorItem == true, menu.items.last?.tag == 77 { menu.removeItem(at: menu.items.count - 1) }
@@ -510,7 +516,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         let isMachine = name != nil
         switch item.action {
         case #selector(phoneHomeScreen(_:)), #selector(phoneAppSwitcher(_:)), #selector(phoneSpotlight(_:)), #selector(phoneLock(_:)),
-             #selector(phoneScreenshot(_:)):
+             #selector(phoneScreenshot(_:)), #selector(phoneGoBack(_:)):
             return front?.phoneShown?.stateName == "running"
         case #selector(phoneKeepOnTop(_:)):
             item.state = phoneBar?.keepOnTop == true ? .on : .off
@@ -630,6 +636,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     private var phoneBar: IOSBarModel? { front?.phoneShown?.view.bar }
     @objc func phoneHomeScreen(_ sender: Any?) { phoneBar?.home() }
     @objc func phoneAppSwitcher(_ sender: Any?) { phoneBar?.appSwitcher() }
+    @objc func phoneGoBack(_ sender: Any?) { phoneBar?.back() }
     @objc func phoneSpotlight(_ sender: Any?) { phoneBar?.spotlight() }
     @objc func phoneLock(_ sender: Any?) { phoneBar?.lock() }
     @objc func phoneScreenshot(_ sender: Any?) { phoneBar?.screenshot() }

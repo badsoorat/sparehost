@@ -264,6 +264,7 @@ final class MachineSettingsModel: ObservableObject {
     /// A Windows machine has Sync clipboard, two of the inside switches, Sound and its sizes.
     @Published var isWindows = false
     @Published var isIOS = false
+    @Published var isAndroid = false
     @Published var syncClipboard = false
     /// 1.1.4: this Mac's speakers and microphone, read when it starts.
     @Published var sound = true
@@ -299,6 +300,7 @@ final class MachineSettingsModel: ObservableObject {
         version = machine.versionTitle
         isWindows = machine.isWindows
         isIOS = machine.isIOS
+        isAndroid = machine.isAndroid
         isOn = library.running(name) != nil
         syncClipboard = SparehostPrefs.bool(vm: name, "syncClipboard", default: false)
         sound = SparehostPrefs.bool(vm: name, "sound", default: true)
@@ -313,7 +315,11 @@ final class MachineSettingsModel: ObservableObject {
         recommendedMemory = ResourcePlan.recommendedMemory(machine.guest, major: machine.osVersion.flatMap { Int($0.split(separator: ".").first ?? "") }, hostMemoryBytes: host)
         cores = "\(machine.cpu)"
         disk = "Up to \(machine.diskGiB) GB"
-        if working == nil { checkGuest() }
+        if isAndroid {
+            memoryChoices = AndroidEmulator.memoryChoices(hostBytes: host, current: memory)
+            recommendedMemory = AndroidEmulator.memory(hostBytes: host)
+        }
+        if working == nil, !machine.isPhone { checkGuest() }
     }
 
     func setSyncClipboard(_ on: Bool) {
@@ -546,6 +552,25 @@ struct MachinePane: View {
                     Text("Apple's simulator, from Xcode. Switch the device with the menu in its window. Each device keeps its own apps.")
                 }
             }.formStyle(.grouped)
+        } else if model.isAndroid {
+            Form {
+                Section {
+                    LabeledContent("Device", value: MachineLibrary.shared.machine(model.name)?.deviceName ?? "Android phone")
+                    LabeledContent("System", value: model.version ?? "Android")
+                } footer: {
+                    Text("Google's Android Emulator. No lock screen, and its screen stays on, so it is always ready.").foregroundStyle(.secondary)
+                }
+                Section {
+                    Toggle(isOn: Binding(get: { model.sound }, set: { model.setSound($0) })) {
+                        Text("Sound")
+                        Text("Plays through this Mac's speakers. " + model.soundNote)
+                    }
+                }
+                sizes
+            }
+            .formStyle(.grouped)
+            .toggleStyle(.switch)
+            .scrollBounceBehavior(.basedOnSize)
         } else if model.isWindows { windows } else { mac }
     }
 

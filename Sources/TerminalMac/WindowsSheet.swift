@@ -148,12 +148,13 @@ private struct WebHolder: NSViewRepresentable {
 struct SystemTiles: View {
     @ObservedObject var model: NewMachineModel
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             // The same marks as the cards on Home (Apple's logo with "macOS" or "iOS" under it, Windows' panes).
             tile(.macOS, "macOS", "From Apple, free")
             tile(.windows, "Windows 11", WindowsEngine.isHere ? "Your own licence" : "Not in this copy")
                 .disabled(!WindowsEngine.isHere)
-            tile(.ios, "iOS", "Apple's simulator, free")
+            tile(.ios, "iOS", "Needs Xcode, free")
+            tile(.android, "Android", "From Google, free")
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("System")

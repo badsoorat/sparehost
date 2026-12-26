@@ -1,6 +1,6 @@
 # Sparehost
 
-Virtual machines with macOS or Windows 11 on an Apple silicon Mac: Home shows every one, and each one running has its
+Virtual machines with macOS, Windows 11 or Android on an Apple silicon Mac: Home shows every one, and each one running has its
 own tab.
 
 Sparehost runs real macOS virtual machines with Apple's own Virtualization framework, and Windows 11 for Arm with
@@ -21,6 +21,13 @@ touching your own desktop.
   Spotlight and three sizes (⌘1, ⌘2, ⌘3, ⌘+, ⌘0, ⌘−). Nothing of
   Apple's ships with Sparehost: Xcode, iOS and the device models come from Apple, on your Mac. The live screen and touch
   use parts of Xcode that Apple doesn't document, as other simulator tools do, so a new Xcode may need a new Sparehost.
+- **Android phones and tablets (1.4.0).** Choose Android in New Virtual Machine: Google's own Android Emulator, with Google
+  Play, in a Sparehost tab. Read Google's terms and click Agree (once), pick a Pixel and an Android version (11 or later),
+  and Sparehost downloads it from Google (about 2 GB), checks it and starts it. Sign in with a Google Account on the phone
+  to get apps from the Play Store. It has no lock screen, its screen stays on, and it keeps its apps and sign-ins. Drag
+  its tab out and the window becomes the phone, with Back, Home and Recents. `sparehost adb NAME` says how `adb` reaches it,
+  for tools of your own. Google makes the emulator for developing and testing apps, and some apps (banking, some streaming)
+  refuse to run in one. Nothing of Google's ships with Sparehost.
 - **Windows 11, too.** Choose Windows 11 in New Virtual Machine, pick your language on Microsoft's own download page (it
   opens inside Sparehost) and click their Download button. Sparehost downloads it, checks it against Microsoft's
   checksum and installs it with no window, about half an hour after the download. Windows needs your own licence. Windows
@@ -45,7 +52,7 @@ touching your own desktop.
 ## Install
 
 Needs a Mac with Apple silicon (M1 or later), macOS 14 or later, and room for a macOS download (several GB) and a
-virtual disk that can grow to 64 GB. Windows 11 needs about 32 GB free to set up.
+virtual disk that can grow to 64 GB. Windows 11 needs about 32 GB free to set up, Android about 16 GB.
 
 1. Download `Sparehost-VERSION.dmg` from [Releases](https://github.com/badsoorat/sparehost/releases/latest).
 2. Drag Sparehost onto Applications and open it.
@@ -76,8 +83,11 @@ machines run on [QEMU](https://www.qemu.org) (GPL 2), a separate program inside 
 source. Details in
 [NOTICE.md](NOTICE.md).
 
-Mac and macOS are trademarks of Apple Inc.; Windows is a trademark of Microsoft. Sparehost is not made by, or affiliated
-with, Apple or Microsoft.
+The Android robot is reproduced or modified from work created and shared by Google and used according to terms described
+in the [Creative Commons 3.0 Attribution License](https://creativecommons.org/licenses/by/3.0/).
+
+Mac and macOS are trademarks of Apple Inc.; Windows is a trademark of Microsoft; Android and Google Play are trademarks
+of Google LLC. Sparehost is not made by, or affiliated with, Apple, Microsoft or Google.
 
 ## Licence
 

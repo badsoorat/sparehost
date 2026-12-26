@@ -80,7 +80,7 @@ final class MachineLibrary {
     /// microphone and the camera are about those.
     private(set) var windows: [String: WindowsRuntime] = [:]
     /// iPhones and iPads running here, from Xcode's simulator (IOSMachine.swift, update 10).
-    private(set) var phones: [String: IOSRuntime] = [:]
+    private(set) var phones: [String: any PhoneRuntime] = [:]
     /// A machine running in this process, macOS, Windows or iOS.
     func running(_ name: String) -> RunningMachine? { runtimes[name] ?? windows[name] ?? phones[name] }
     var runningMachines: [RunningMachine] {
@@ -190,6 +190,7 @@ final class MachineLibrary {
     /// Apple's screenshot call is never used (it stopped virtual Macs, 2026-12-11).
     func captureThumbnail(_ name: String) {
         guard let runtime = running(name), !runtime.stopping,
+              phones[name].map({ $0.stateName == "running" }) ?? true,   // not a phone's starting logo
               let url = thumbnailURL(name), let image = runtime.cardPicture(),
               let data = Self.thumbnailPNG(image) else { return }
         do { try data.write(to: url, options: .atomic) } catch { runtime.log("thumbnail: \(error.localizedDescription)"); return }
@@ -262,6 +263,7 @@ final class MachineLibrary {
         let kind = (machine(name) ?? (try? store.load(name)))?.guest
         if kind == .windows { return try await startWindows(name) }
         if kind == .ios { return try await startIOS(name) }
+        if kind == .android { return try await startAndroid(name) }
         // 1.1.4: macOS asks about the microphone once, before the first virtual Mac that hears it starts.
         if SparehostPrefs.bool(vm: name, "microphone", default: true), MicrophoneAccess.state == .notAsked {
             await MicrophoneAccess.settle()
@@ -342,6 +344,32 @@ final class MachineLibrary {
             post(name)
             throw error
         }
+        post(name)
+        markUsed(name)
+        startThumbnailTimer()
+        Task { @MainActor [weak self] in try? await Task.sleep(nanoseconds: 5_000_000_000); self?.captureThumbnail(name) }
+    }
+
+    private func startAndroid(_ name: String) async throws {
+        reload()
+        if elsewhere.contains(name) { throw Failure("“\(title(name))” is already running in another Sparehost window.") }
+        let machine = try store.load(name)
+        guard machine.installed else { throw Failure("“\(title(name))” isn't set up yet.") }
+        let directory = try store.directory(name)
+        let runtime = try AndroidRuntime(machine: machine, directory: directory, log: VMLog.writer(for: directory, inApp: isApp))
+        runtime.onStop = { [weak self] runtime, error in self?.didStop(runtime, error) }
+        runtime.onShow = { [weak self] in self?.show(name) }
+        runtime.onSlowStop = { MachineWindowController.containing(name)?.askAboutSlowStop(name) }
+        runtime.onHide = { MachineWindowController.containing(name)?.window?.orderOut(nil); NSApp.hide(nil) }
+        phones[name] = runtime
+        post(name)
+        do { try await runtime.start() }
+        catch {
+            if phones[name] === runtime { phones[name] = nil }
+            post(name)
+            throw error
+        }
+        guard phones[name] === runtime else { return }   // shut down before it was up
         post(name)
         markUsed(name)
         startThumbnailTimer()

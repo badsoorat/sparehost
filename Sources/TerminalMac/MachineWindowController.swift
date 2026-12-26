@@ -268,13 +268,13 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         applyPhoneWindow(phoneAlone != nil ? shown : nil, view: shown?.view, fullScreen: inFullScreen)
     }
     /// The iPhone alone in this window, running: the window is the phone.
-    var phoneAlone: IOSRuntime? {
+    var phoneAlone: (any PhoneRuntime)? {
         guard !hasHome, tabs.count == 1, selected == tabs[0], let phone = library.phones[selected] else { return nil }
         return phone.stateName == "running" || phone.stateName == "starting" ? phone : nil
     }
     private var isPhoneAlone: Bool { phoneAlone != nil }
     /// The iPhone shown in this window, alone or in a tab: the View and Virtual Machine menus act on it.
-    var phoneShown: IOSRuntime? { onHome ? nil : library.phones[selected] }
+    var phoneShown: (any PhoneRuntime)? { onHome ? nil : library.phones[selected] }
 
     /// The iPhone showed another model: the phone window takes its size.
     func deviceChanged(_ name: String) {

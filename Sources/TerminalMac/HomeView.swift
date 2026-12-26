@@ -28,6 +28,7 @@ final class HomeModel: ObservableObject {
         var system = "macOS"
         var isRunning: Bool { state.isOn }
         var isOff: Bool { state == .stopped }
+        var isPhone: Bool { system == "iOS" || system == "Android" }
     }
 
     enum Sort: String, CaseIterable { case lastUsed, name, size }
@@ -81,7 +82,7 @@ final class HomeModel: ObservableObject {
                         size: HomeSummary.gb(used[name] ?? 0), thumbnail: thumbnail, thumbnailStamp: stamp,
                         progress: failed == nil ? job?.progress.percent.map { $0 / 100 } : nil,
                         progressNote: failed == nil ? job.map { [$0.progress.status, $0.progress.amount].compactMap { $0 }.joined(separator: " · ") } : nil,
-                        failed: failed, waiting: library.isWaiting(name), system: machine.isWindows ? "Windows" : machine.isIOS ? "iOS" : "macOS")
+                        failed: failed, waiting: library.isWaiting(name), system: machine.isWindows ? "Windows" : machine.isIOS ? "iOS" : machine.isAndroid ? "Android" : "macOS")
         }
         let running = cards.filter { $0.state.isOn || ($0.state == .installing && $0.failed == nil) }.count
         summary = HomeSummary.line(count: library.machines.count, usedBytes: used.values.reduce(0, +), freeBytes: library.freeSpace,
@@ -515,9 +516,9 @@ struct CardThumbnail: View {
             .aspectRatio(16 / 10, contentMode: .fit)
             .overlay {
                 ZStack {
-                    if card.isOff || (card.system == "iOS" && card.state.isOn) {
-                        // An iPhone's tall screen doesn't fill a wide card: its card shows the logo while it runs too.
-                        OffFace(picture: card.system == "iOS" ? (soft ?? image) : soft, system: card.system).transition(.opacity)
+                    if card.isOff || (card.isPhone && card.state.isOn) {
+                        // A phone's tall screen doesn't fill a wide card: its card shows the logo while it runs too.
+                        OffFace(picture: card.isPhone ? (soft ?? image) : soft, system: card.system).transition(.opacity)
                     } else if let image {
                         Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).id(card.thumbnailStamp).transition(.opacity)
                     } else {
@@ -541,7 +542,7 @@ struct CardThumbnail: View {
             .animation(.easeInOut(duration: 0.25), value: card.isOff)
             .task(id: card.thumbnailStamp) { image = await ThumbnailCache.image(card.thumbnail, stamp: card.thumbnailStamp) }
             .task(id: SoftKey(stamp: card.thumbnailStamp, off: card.isOff)) {
-                if card.isOff || card.system == "iOS" { soft = await ThumbnailCache.soft(card.thumbnail, stamp: card.thumbnailStamp) }
+                if card.isOff || card.isPhone { soft = await ThumbnailCache.soft(card.thumbnail, stamp: card.thumbnailStamp) }
             }
     }
 
@@ -716,7 +717,11 @@ struct OffFace: View {
             WindowsLogo().frame(width: size * 0.84, height: size * 0.84)   // solid squares look bigger than the apple
         } else {
             VStack(spacing: size * 0.12) {
-                Image(systemName: "apple.logo").font(.system(size: size * 0.9))
+                if system == "Android" {
+                    AndroidRobot().frame(width: size * 1.1, height: size * 0.72)   // a wide head: this looks as big as the apple
+                } else {
+                    Image(systemName: "apple.logo").font(.system(size: size * 0.9))
+                }
                 Text(system).font(.system(size: max(12, size * 0.36), weight: .semibold))
             }
         }
@@ -735,9 +740,37 @@ struct WindowsLogo: Shape {
     }
 }
 
+/// The Android robot's head, in one color. Modified from work created and shared by Google and used under the Creative
+/// Commons 3.0 Attribution License; the Read Me carries the credit line Google asks for.
+struct AndroidRobot: Shape {
+    func path(in rect: CGRect) -> Path { Path(Self.head(in: rect)) }
+
+    /// Drawn on a 22 by 12.6 field with the y axis down; `flipped` false turns it over for AppKit's upward y.
+    static func head(in rect: CGRect, flipped: Bool = true) -> CGPath {
+        let dome = CGMutablePath()
+        dome.move(to: CGPoint(x: 0, y: 12.6))
+        dome.addArc(center: .zero, radius: 1, startAngle: .pi, endAngle: 0, clockwise: false,
+                    transform: CGAffineTransform(translationX: 11, y: 12.6).scaledBy(x: 11, y: 10))
+        dome.closeSubpath()
+        var shape: CGPath = dome
+        for side in [-1.0, 1.0] {
+            let antenna = CGMutablePath()
+            antenna.move(to: CGPoint(x: 11 + side * 5, y: 4))
+            antenna.addLine(to: CGPoint(x: 11 + side * 6.9, y: 0.65))
+            shape = shape.union(antenna.copy(strokingWithWidth: 1.3, lineCap: .round, lineJoin: .round, miterLimit: 10))
+        }
+        for side in [-1.0, 1.0] {
+            shape = shape.subtracting(CGPath(ellipseIn: CGRect(x: 11 + side * 5 - 1.25, y: 7.35, width: 2.5, height: 2.5), transform: nil))
+        }
+        let scale = min(rect.width / 22, rect.height / 12.6)
+        var place = CGAffineTransform(translationX: rect.midX, y: rect.midY).scaledBy(x: scale, y: flipped ? scale : -scale).translatedBy(x: -11, y: -6.3)
+        return shape.copy(using: &place) ?? shape
+    }
+}
+
 /// The one mark for a machine's system wherever a machine appears, so it reads the same as its card: Apple's logo for
-/// macOS and iOS where the system's name is beside it, Windows' four panes, and an iPhone where there is no room for a
-/// name (the Settings list, the Window menu).
+/// macOS and iOS where the system's name is beside it, Windows' four panes, the Android robot, and an iPhone where there is
+/// no room for a name (the Settings list, the Window menu).
 struct SystemMark: View {
     let system: GuestOS
     var size: CGFloat = 16
@@ -748,6 +781,7 @@ struct SystemMark: View {
         Group {
             switch system {
             case .windows: WindowsLogo().frame(width: size * 0.78, height: size * 0.78)   // squares look bigger than the apple
+            case .android: AndroidRobot()
             case .ios where compact: Image(systemName: "iphone").font(.system(size: size * 0.9))
             default: Image(systemName: "apple.logo").font(.system(size: size * 0.9))
             }
@@ -756,11 +790,24 @@ struct SystemMark: View {
         .accessibilityHidden(true)
     }
 
+    /// A plain phone: an Android phone as a device, beside its model's name over its screen.
+    static let androidSymbol = NSImage(systemSymbolName: "smartphone", accessibilityDescription: nil) != nil ? "smartphone" : "candybarphone"
+
     /// The same mark as a menu item's image (a template, so the menu tints it).
     static func menuImage(_ system: GuestOS) -> NSImage? {
         switch system {
         case .macOS: return NSImage(systemSymbolName: "apple.logo", accessibilityDescription: nil)
         case .ios: return NSImage(systemSymbolName: "iphone", accessibilityDescription: nil)
+        case .android:
+            let image = NSImage(size: NSSize(width: 16, height: 14), flipped: false) { rect in
+                guard let context = NSGraphicsContext.current?.cgContext else { return false }
+                context.addPath(AndroidRobot.head(in: rect, flipped: false))
+                context.setFillColor(.black)
+                context.fillPath()
+                return true
+            }
+            image.isTemplate = true
+            return image
         case .windows:
             let image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
                 NSColor.black.setFill()

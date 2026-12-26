@@ -22,6 +22,14 @@ final class IOSBarModel: ObservableObject {
     @Published var fullScreen = false
     @Published var keepOnTop = false
     @Published var percent = 100
+    /// An Android phone: it has a Back button, and no other models to switch to.
+    @Published var isAndroid = false
+    @Published var isTablet = false
+    var symbol: String {
+        if isAndroid { return isTablet ? "rectangle.portrait" : SystemMark.androidSymbol }
+        return deviceName.hasPrefix("iPad") ? "ipad" : "iphone"
+    }
+    var back: () -> Void = {}
     var pick: (String) -> Void = { _ in }
     var home: () -> Void = {}
     var appSwitcher: () -> Void = {}
@@ -87,6 +95,7 @@ struct IOSBar: View {
 
     var body: some View {
         HStack(spacing: 2) {
+            if model.isAndroid { Label(model.deviceName, systemImage: model.symbol).padding(.leading, 4) } else {
             Menu {
                 let madeOnes = (model.phones + model.pads).filter { model.made.contains($0.identifier) }
                 if !madeOnes.isEmpty {
@@ -101,19 +110,26 @@ struct IOSBar: View {
                 Section("New iPhone") { models(model.phones.filter { !model.made.contains($0.identifier) }) }
                 Section("New iPad") { models(model.pads.filter { !model.made.contains($0.identifier) }) }
             } label: {
-                Label(model.deviceName, systemImage: model.deviceName.hasPrefix("iPad") ? "ipad" : "iphone")
+                Label(model.deviceName, systemImage: model.symbol)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
             .help("Show another iPhone or iPad. Each one keeps its own apps; the one you leave is shut down.")
             .simultaneousGesture(TapGesture().onEnded { model.openMenu() })
+            }
             if model.percent < 100 {
                 Text("\(model.percent)%").font(.caption).foregroundStyle(.secondary)
                     .help("Shown smaller than its true size: it doesn't fit this screen.")
             }
             Spacer(minLength: 8)
-            button("circle.grid.3x3.fill", "Home Screen (⌘1)") { model.home() }
-            button("iphone.app.switcher", "App Switcher (⌘2)") { model.appSwitcher() }
+            if model.isAndroid {   // Android's own three, in its order
+                button("arrowtriangle.left", "Back (⌘[)") { model.back() }
+                button("circle", "Home Screen (⌘1)") { model.home() }
+                button("square", "Recent Apps (⌘2)") { model.appSwitcher() }
+            } else {
+                button("circle.grid.3x3.fill", "Home Screen (⌘1)") { model.home() }
+                button("iphone.app.switcher", "App Switcher (⌘2)") { model.appSwitcher() }
+            }
             button("lock", "Lock (⌘L)") { model.lock() }
             button("camera", "Screenshot to the Desktop (⇧⌘S)") { model.screenshot() }
             if model.phoneWindow {
@@ -246,6 +262,7 @@ final class PhoneFrameView: WindowDragView {
     private let device = FrameButton(symbol: "iphone", help: "Show another iPhone or iPad")
     private let homeScreen = FrameButton(symbol: "circle.grid.3x3.fill", help: "Home Screen (⌘1)")
     private let switcher = FrameButton(symbol: "iphone.app.switcher", help: "App Switcher (⌘2)")
+    private let backKey = FrameButton(symbol: "arrowtriangle.left", help: "Back (⌘[)")
     private let lock = FrameButton(symbol: "lock", help: "Lock (⌘L)")
     private let shot = FrameButton(symbol: "camera", help: "Screenshot to the Desktop (⇧⌘S)")
     private let pin = FrameButton(symbol: "pin", help: "Keep on Top (⌥⌘T)")
@@ -268,6 +285,7 @@ final class PhoneFrameView: WindowDragView {
         divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.18).cgColor
         device.chevron = true
         device.onPress = { [weak self] in self?.popDeviceMenu() }
+        backKey.onPress = { bar.back() }
         homeScreen.onPress = { bar.home() }
         switcher.onPress = { bar.appSwitcher() }
         lock.onPress = { bar.lock() }
@@ -275,13 +293,15 @@ final class PhoneFrameView: WindowDragView {
         pin.onPress = { bar.setKeepOnTop(!bar.keepOnTop) }
         back.onPress = { bar.backIntoSparehost() }
         more.onPress = { [weak self] in self?.popMore() }
-        for v in [device, homeScreen, switcher, divider, lock, shot, pin, back, more] { addSubview(v) }
+        for v in [device, backKey, homeScreen, switcher, divider, lock, shot, pin, back, more] { addSubview(v) }
     }
     required init?(coder: NSCoder) { fatalError() }
 
     /// Too narrow for every button (Smaller): Sparehost's four go into ⋯.
     private var compact: Bool {
-        let left = PhoneFrame.lightsLeft + PhoneFrame.lightsWidth + 44 + 8, right = 6 * PhoneFrame.button.width + PhoneFrame.dividerWidth
+        // Android has its Back button in place of the device menu.
+        let left = PhoneFrame.lightsLeft + PhoneFrame.lightsWidth + (bar.isAndroid ? 0 : 44) + 8
+        let right = (bar.isAndroid ? 7 : 6) * PhoneFrame.button.width + PhoneFrame.dividerWidth
         return bounds.width - left - PhoneFrame.rightInset < right
     }
 
@@ -311,8 +331,11 @@ final class PhoneFrameView: WindowDragView {
     }
 
     func refresh() {
-        let pad = bar.deviceName.hasPrefix("iPad")
-        device.setSymbol(pad ? "ipad" : "iphone", help: "\(bar.deviceName): show another iPhone or iPad")
+        if bar.isAndroid {
+            homeScreen.setSymbol("circle", help: "Home Screen (⌘1)")
+            switcher.setSymbol("square", help: "Recent Apps (⌘2)")
+        }
+        device.setSymbol(bar.symbol, help: "\(bar.deviceName): show another iPhone or iPad")
         pin.setSymbol(bar.keepOnTop ? "pin.fill" : "pin", help: bar.keepOnTop ? "Keep on Top is on (⌥⌘T)" : "Keep on Top (⌥⌘T)")
         needsLayout = true
     }
@@ -325,8 +348,10 @@ final class PhoneFrameView: WindowDragView {
         CATransaction.commit()
         let h = PhoneFrame.button.height, y = bounds.height - PhoneFrame.top + (PhoneFrame.top - h) / 2
         device.frame = NSRect(x: PhoneFrame.lightsLeft + PhoneFrame.lightsWidth, y: y, width: 44, height: h)
-        let right: [NSView] = compact ? [homeScreen, switcher, more] : [homeScreen, switcher, divider, lock, shot, pin, back]
-        for v in [homeScreen, switcher, divider, lock, shot, pin, back, more] { v.isHidden = !right.contains { $0 === v } }
+        device.isHidden = bar.isAndroid
+        let keys: [NSView] = bar.isAndroid ? [backKey, homeScreen, switcher] : [homeScreen, switcher]
+        let right: [NSView] = keys + (compact ? [more] : [divider, lock, shot, pin, back])
+        for v in [backKey, homeScreen, switcher, divider, lock, shot, pin, back, more] { v.isHidden = !right.contains { $0 === v } }
         var x = bounds.width - PhoneFrame.rightInset
         for v in right.reversed() {
             let w = v === divider ? PhoneFrame.dividerWidth : PhoneFrame.button.width
@@ -350,10 +375,12 @@ final class PhoneFrameView: WindowDragView {
             item.state = state ? .on : .off
             menu.addItem(item)
         }
-        let devices = NSMenuItem(title: bar.deviceName, action: nil, keyEquivalent: "")
-        devices.submenu = bar.deviceMenu()
-        menu.addItem(devices)
-        menu.addItem(.separator())
+        if !bar.isAndroid {
+            let devices = NSMenuItem(title: bar.deviceName, action: nil, keyEquivalent: "")
+            devices.submenu = bar.deviceMenu()
+            menu.addItem(devices)
+            menu.addItem(.separator())
+        }
         add("Lock", "l") { [bar] in bar.lock() }
         add("Screenshot to Desktop", "s", [.command, .shift]) { [bar] in bar.screenshot() }
         add("Keep on Top", "t", [.command, .option], state: bar.keepOnTop) { [bar] in bar.setKeepOnTop(!bar.keepOnTop) }
@@ -493,7 +520,7 @@ extension MachineWindowController {
     }
 
     /// The phone's screen at `step` on this window's screen, or nil when that size doesn't fit.
-    func phoneScreenSize(_ phone: IOSRuntime, step: Int) -> (size: CGSize, percent: Int)? {
+    func phoneScreenSize(_ phone: any PhoneRuntime, step: Int) -> (size: CGSize, percent: Int)? {
         guard let model = phone.model, let screen = window?.screen ?? NSScreen.main else { return nil }
         let free = screen.visibleFrame.size
         let fits = CGSize(width: free.width - 20 - 2 * PhoneFrame.side, height: free.height - 10 - PhoneFrame.top - PhoneFrame.bottom)
@@ -522,7 +549,7 @@ extension MachineWindowController {
 
     /// The window as the phone, or back to a normal window. `phone`: the iPhone alone in this window; `view`: the iPhone
     /// shown here, alone or not. In full screen the window looks like any other (IOSDeviceView).
-    func applyPhoneWindow(_ phone: IOSRuntime?, view: IOSDeviceView?, fullScreen: Bool) {
+    func applyPhoneWindow(_ phone: (any PhoneRuntime)?, view: IOSDeviceView?, fullScreen: Bool) {
         guard let window else { return }
         let isFull = window.styleMask.contains(.fullScreen)
         view?.phoneWindow = phone != nil

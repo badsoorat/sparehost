@@ -75,6 +75,7 @@ public struct Machine: Codable {
     public var title: String {
         if let displayName, !displayName.trimmingCharacters(in: .whitespaces).isEmpty { return displayName }
         if isWindows { return WindowsName.title }
+        if isAndroid { return AndroidEmulator.device(device)?.isTablet == true ? "Android tablet" : "Android phone" }
         if isIOS { return deviceName.map { $0.hasPrefix("iPad") ? "iPad" : "iPhone" } ?? "iPhone" }
         if let osVersion, let major = Int(osVersion.split(separator: ".").first ?? "") { return MacOSName.title(major: major) }
         return name == "default" ? "macOS" : name
@@ -83,6 +84,7 @@ public struct Machine: Codable {
     public var versionTitle: String? {
         if isWindows { return WindowsName.full(build: osBuild) }
         if isIOS { return osVersion.map { "iOS \($0)" } }
+        if isAndroid { return osVersion.map { "Android \($0)" } }
         return osVersion.map { MacOSName.full(version: MacOSVersion($0)?.description ?? $0) }
     }
     public init(name: String, cpu: Int, memoryGiB: Int, diskGiB: Int, width: Int = 1280, height: Int = 800, network: Bool = true, installed: Bool = false, scale: Int? = nil,

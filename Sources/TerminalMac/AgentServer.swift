@@ -25,6 +25,13 @@ final class AgentServer {
     swipe and `scroll` drags the page. `key` with `home` goes to the Home Screen, `lock` presses the side button. Typing \
     uses a US keyboard. There is no App Store: if iOS asks for an Apple Account or a password, ask the user.
     """
+    static let androidInstructions = """
+    Controls an Android phone or tablet running on this Mac (Google's Android Emulator, with Google Play), not the user's own \
+    desktop. Call `screenshot` first; every x/y is a pixel in that screenshot (top-left origin). `click` is a tap, a right \
+    click is touch and hold, `drag` is a swipe and `scroll` drags the page. `key` with `home`, `back` or `recents` presses \
+    Android's own keys. If Android or an app asks for an account, a password or a code, ask the user. `status` gives the \
+    device's name for adb, for tools that drive Android phones.
+    """
     static let windowsInstructions = """
     Controls a separate Windows 11 virtual machine, not the user's own desktop. Call `screenshot` first; every \
     x/y is a pixel in that screenshot (top-left origin), which equals the Windows screen's pixels. \
@@ -34,6 +41,7 @@ final class AgentServer {
     """
     private var isWindows: Bool { (try? store.load(name))?.guest != .macOS && (try? store.load(name)) != nil }
     private var isIOS: Bool { (try? store.load(name))?.isIOS == true }
+    private var isAndroid: Bool { (try? store.load(name))?.isAndroid == true }
 
     private static func schema(_ properties: [String: Any], required: [String] = []) -> [String: Any] {
         ["type": "object", "properties": properties, "required": required, "additionalProperties": false]
@@ -74,7 +82,7 @@ final class AgentServer {
                     "protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18",
                     "capabilities": ["tools": [:]],
                     "serverInfo": ["name": "sparehost", "version": sparehostVersion],
-                    "instructions": isIOS ? Self.iosInstructions : isWindows ? Self.windowsInstructions : Self.instructions]])
+                    "instructions": isIOS ? Self.iosInstructions : isAndroid ? Self.androidInstructions : isWindows ? Self.windowsInstructions : Self.instructions]])
             case "ping": send(["jsonrpc": "2.0", "id": id, "result": [:]])
             case "tools/list": send(["jsonrpc": "2.0", "id": id, "result": ["tools": Self.tools]])
             case "tools/call":

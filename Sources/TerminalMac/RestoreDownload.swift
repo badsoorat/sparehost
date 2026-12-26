@@ -29,6 +29,8 @@ final class RestoreDownload: NSObject, URLSessionDataDelegate, @unchecked Sendab
     /// A process told to end deletes the partial file and ends. Off inside the app and a running virtual Mac's process
     /// (OBS): a download there must never decide how they end.
     private let endsWithProcess: Bool
+    /// Says "Downloading <label>: N%" itself. Off where one bar covers several files (Android, which counts through onProgress).
+    private let prints: Bool
     private let quietLimit: TimeInterval
     /// Bytes so far and in all, several times a second, on the download's own queue.
     private let onProgress: ((Int64, Int64) -> Void)?
@@ -47,13 +49,14 @@ final class RestoreDownload: NSObject, URLSessionDataDelegate, @unchecked Sendab
     private let gate = NSLock()
 
     init(destination: URL, label: String = "macOS", item: String = "macOS installer", endsWithProcess: Bool = true,
-         quietLimit: TimeInterval = 120, allows: ((URL) -> Bool)? = nil, check: ((URL) throws -> Void)? = nil,
+         quietLimit: TimeInterval = 120, prints: Bool = true, allows: ((URL) -> Bool)? = nil, check: ((URL) throws -> Void)? = nil,
          onProgress: ((Int64, Int64) -> Void)? = nil) {
         self.destination = destination
         self.label = label
         self.item = item
         self.endsWithProcess = endsWithProcess
         self.quietLimit = quietLimit
+        self.prints = prints
         self.onProgress = onProgress
         self.allows = allows
         self.check = check
@@ -71,6 +74,9 @@ final class RestoreDownload: NSObject, URLSessionDataDelegate, @unchecked Sendab
             self.continuation = continuation
             let existing = Self.size(partial)
             var request = URLRequest(url: url)
+            // The file as it is: Google's server compresses a ZIP once more otherwise, and then its size, and so how far the
+            // download has got and where it can continue, isn't known.
+            request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
             if existing > 0 {
                 request.setValue("bytes=\(existing)-", forHTTPHeaderField: "Range")
                 stderr("Resuming the \(label) download…")
@@ -170,6 +176,7 @@ final class RestoreDownload: NSObject, URLSessionDataDelegate, @unchecked Sendab
         written += Int64(data.count)
         guard total > 0 else { return }
         if let onProgress, Date().timeIntervalSince(lastProgress) > 0.2 || written == total { lastProgress = Date(); onProgress(written, total) }
+        guard prints else { return }
         // Every 1%, in GB as Finder and the macOS list count them (the size updates with each 1%).
         let percent = Int(Double(written) / Double(total) * 100)
         if percent != lastPercent {

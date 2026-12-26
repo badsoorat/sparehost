@@ -1,6 +1,6 @@
 ---
 name: sparehost
-description: Operate a separate virtual machine, macOS or Windows 11, with screenshots, clicks, typing and shortcuts, without touching the user's own desktop. Use when a task needs a real macOS or Windows GUI — testing an app, using a website or desktop app, or any computer-use task the user wants sandboxed.
+description: Operate a separate virtual machine, macOS, Windows 11 or an Android phone, with screenshots, clicks, typing and shortcuts, without touching the user's own desktop. Use when a task needs a real macOS or Windows GUI, or an Android phone — testing an app, using a website or desktop app, or any computer-use task the user wants sandboxed.
 ---
 
 # Sparehost
@@ -35,6 +35,26 @@ sparehost start NAME                                          # then action NAME
 ```
 
 The disc is Microsoft's, for Arm64, from their Windows 11 Arm64 download page; the user needs their own licence. Ask before creating one: it takes about 32 GB and about half an hour after the download. With no disc at hand, ask the user to use New Virtual Machine in Sparehost, which opens Microsoft's page.
+
+## An Android phone
+
+`sparehost ls` shows `android`. It is Google's Android Emulator with Google Play. The same tools work; what differs:
+
+- `click` taps, `drag` swipes, `scroll` drags the page. Keys: `home`, `back`, `recents`, `lock`, `return`, `delete`. Screenshots are in the phone's own pixels.
+- `type` goes into the field with the cursor: tap it first. Letters outside a US keyboard, and texts over 1000 letters, go through the phone's clipboard.
+- It has no lock screen and its screen stays on. It keeps its apps and sign-ins when it stops.
+- Its settings are `sound` and `memory`; both apply at its next start.
+- It doesn't count toward Apple's two running virtual Macs.
+
+```bash
+sparehost start NAME                      # then wait until its status says "running" (about 20 seconds)
+sparehost status NAME
+sparehost adb NAME                        # {"adb": "…/platform-tools/adb", "serial": "emulator-5554", …} for other tools
+sparehost adb NAME shell getprop ro.product.model   # or runs adb on that phone
+sparehost create NAME --android [--version 14] [--device "Pixel 8"]
+```
+
+Use the `adb` it names, and pass its serial: another `adb` of a different version stops the first one's server. `create` downloads about 2 GB the first time, so ask first; it needs Google's terms agreed, which only the user can do, in New Virtual Machine ▸ Android. The user signs in to Google, and types passwords and codes, themselves. Some apps refuse to run in an emulator.
 
 ## Without MCP: the CLI
 

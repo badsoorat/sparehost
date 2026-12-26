@@ -41,8 +41,7 @@ enum SettingsApply {
     /// the updater, the Settings window).
     static func apply(_ setting: SettingInfo, machine: String?, value: String, store: Store) throws {
         let on = value == "on"
-        if let machine, !SettingsCatalog.onWindows.contains(setting.name), (try? store.load(machine))?.isWindows == true { throw Failure(SettingsCatalog.macOnly(setting.name)) }
-        if let machine, (try? store.load(machine))?.isIOS == true { throw Failure("An iPhone or iPad in Sparehost has no settings yet.") }
+        if let machine, let guest = (try? store.load(machine))?.guest, let why = SettingsCatalog.refusal(setting.name, guest) { throw Failure(why) }
         switch setting.kind {
         case .pref("camera", _):
             // The same as Set Up Camera (or Turn On) and Turn Off in its settings; live while it runs here.
@@ -82,7 +81,8 @@ enum SettingsApply {
             MachineLibrary.shared.reload()
         case .memory:
             guard let machine, let size = Int(value) else { throw Failure("memory belongs to a virtual machine") }
-            let range = ResourcePlan.memoryRange(hostMemoryBytes: ProcessInfo.processInfo.physicalMemory)
+            let host = ProcessInfo.processInfo.physicalMemory
+            let range = try store.load(machine).isAndroid ? AndroidEmulator.memoryRange(hostBytes: host) : ResourcePlan.memoryRange(hostMemoryBytes: host)
             guard range.contains(size) else {
                 throw Failure("“\(machine)” can have \(range.lowerBound) to \(range.upperBound) GB on this Mac, which keeps 4 GB for itself.")
             }
@@ -132,6 +132,7 @@ extension CLI {
         for setting in SettingsCatalog.machine(machine.guest) where setting.kind != .guest && setting.kind != .live {
             out[setting.name] = SettingsApply.current(setting, machine: name, store: store)
         }
+        if machine.isPhone { try printJSON(out); return }
         if machine.isWindows {
             let state = running ? await GuestSwitches.state(try store.directory(name).appendingPathComponent("exchange")) : nil
             let isIn = WindowsCompanionSetup.isIn(try store.directory(name))
@@ -170,8 +171,7 @@ extension CLI {
     func setCommand(_ input: [String]) async throws {
         let args = try Arguments(input)
         let (machine, setting, value) = try SettingsCatalog.parseSet(args.positionals)
-        if let machine, try store.load(machine).isWindows, !SettingsCatalog.onWindows.contains(setting.name) { throw Failure(SettingsCatalog.macOnly(setting.name)) }
-        if let machine, try store.load(machine).isIOS { throw Failure("An iPhone or iPad in Sparehost has no settings yet.") }
+        if let machine, let why = SettingsCatalog.refusal(setting.name, try store.load(machine).guest) { throw Failure(why) }
         if setting.kind == .live, let machine {
             // Mute microphone, Share camera: the process running the virtual Mac does it (the microphone through
             // Sparehost Companion inside).
