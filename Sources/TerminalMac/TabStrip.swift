@@ -13,6 +13,18 @@ final class TabStrip: NSScrollView {
     /// Room between the toolbar's capsule and the tabs, matching Apple's own tab group in a toolbar.
     static let inset: CGFloat = 0
 
+    /// The name as its tab shows it: centered, and short enough that the × at the right edge never covers it. Spaces around it
+    /// did this before 1.4.1, but AppKit leaves a trailing one out when it centers, so every name sat a little to the right.
+    static func fitted(_ name: String) -> String {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
+        let room = tabWidth - 2 * 22
+        guard width(name) > room else { return name }
+        var short = name
+        while !short.isEmpty, width(short + "…") > room { short.removeLast() }
+        return short.trimmingCharacters(in: .whitespaces) + "…"
+    }
+
     let control = NSSegmentedControl()
     /// Holds the control (and the × that TabGestures places beside it), so both scroll together.
     private let holder = NSView()

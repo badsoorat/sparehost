@@ -68,5 +68,6 @@ final class HomeTests: XCTestCase {
         XCTAssertTrue(used >= 1_000_000, "used \(used)")
         XCTAssertTrue(used < 100_000_000, "used \(used)")
         XCTAssertTrue(DiskSpace.free(at: folder.appendingPathComponent("not/there/yet")) > 0)
+        XCTAssertTrue(DiskSpace.empty(at: folder.appendingPathComponent("not/there/yet")) > 0)
     }
 }

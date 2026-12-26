@@ -34,6 +34,8 @@ final class AndroidRuntime: PhoneRuntime {
     private(set) var startedAt = Date()
     private var process: Process?
     private var link: AndroidLink?
+    /// Connections in a row that ended without one picture.
+    private var noPicture = 0
     private var linking = false
     private(set) var port = 0
     private var control = 0
@@ -138,9 +140,9 @@ final class AndroidRuntime: PhoneRuntime {
         if FileManager.default.fileExists(atPath: folder.avd.appendingPathComponent("userdata-qemu.img").path) {
             screen.status = "Starting \(device.name)…"
         } else {
-            screen.status = "Starting \(device.name) for the first time. This takes about a minute."
+            screen.status = "Setting up \(machine.versionTitle ?? "Android") on \(device.name). The first start takes about a minute."
             // Its storage is made now: smaller if the Mac's disk filled up since the phone was made.
-            guard let fits = AndroidEmulator.diskGiB(freeBytes: DiskSpace.free(at: directory)) else {
+            guard let fits = AndroidEmulator.diskGiB(freeBytes: DiskSpace.empty(at: directory)) else {
                 throw Failure("Not enough disk space for its first start. Free at least 10 GB on this Mac and try again.")
             }
             if fits < machine.diskGiB {
@@ -176,7 +178,9 @@ final class AndroidRuntime: PhoneRuntime {
         guard !stopping else { throw Failure("Android was shut down while it was starting.") }
         state = "running"
         startedAt = Date()
-        screen.status = nil
+        noPicture = 0
+        if link?.surface == nil { screen.status = Self.connecting }
+        if link == nil { connect(folder) }   // it broke in the last second of starting, when nothing else tries again
         log("Android: \(device.name) is running as \(serial).")
         NotificationCenter.default.post(name: MachineLibrary.changed, object: name)
     }
@@ -226,15 +230,22 @@ final class AndroidRuntime: PhoneRuntime {
         }
     }
 
-    /// The screen, as soon as the emulator answers: the person sees Android starting.
+    private static let connecting = "Android is on. Connecting to its screen…"
+
+    /// The screen, as soon as the emulator answers: the person sees Android starting. What is happening stays written there
+    /// until the first picture is: a black screen says nothing.
     private func connect(_ folder: AndroidFolder) {
         guard !AndroidSDK.isFree(control) else { return }
-        guard let token = AndroidSDK.controlToken(port: control), let l = AndroidLink(port: control, token: token, width: device.width, height: device.height, shared: folder.home.appendingPathComponent("screen")) else { return }
+        guard let token = AndroidSDK.controlToken(port: control), let l = AndroidLink(port: control, token: token, width: device.width, height: device.height, shared: AndroidSDK.temporary.appendingPathComponent("sparehost-\(serial).screen")) else { return }
         link = l
+        l.onLive = { [weak self] in self?.screen.status = nil; self?.noPicture = 0 }
         l.onClosed = { [weak self, weak l] in
             guard let self, self.link === l else { return }
+            if l?.surface == nil { self.noPicture += 1 }
             self.link = nil
             self.screen.link = nil
+            if self.state == "running", !self.stopping { self.screen.status = self.noPicture < 5 ? Self.connecting : "Android is on, but its screen doesn't answer. Shut it down and start it again." }
+            if self.noPicture == 5 { self.log("Android: no picture from the emulator. \(self.lastWords(folder))") }
             // The line broke while the emulator runs on: a new one a second later.
             guard self.process?.isRunning == true, !self.finished, !self.stopping, !self.linking else { return }
             self.linking = true
@@ -245,7 +256,6 @@ final class AndroidRuntime: PhoneRuntime {
             }
         }
         screen.link = l
-        if state == "starting" { screen.status = nil }
     }
 
     /// No lock screen, and the screen never turns off by itself: agents and timed jobs find the phone ready.

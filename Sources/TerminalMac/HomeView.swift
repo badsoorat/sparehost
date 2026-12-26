@@ -582,16 +582,23 @@ struct CardChipBackground<S: Shape>: View {
     }
 }
 
+/// A card's Start, Open or Set Up, drawn like the ⋯ above it. The system's glass button style came out without its words when
+/// it faded in on hover (until 1.4.1); here the words sit on the glass themselves.
 struct GlassButton: View {
     let title: String
     let symbol: String
     let action: () -> Void
+    @State private var hover = false
     var body: some View {
-        if #available(macOS 26.0, *) {
-            Button(action: action) { Label(title, systemImage: symbol) }.buttonStyle(.glass).controlSize(.large)
-        } else {
-            Button(action: action) { Label(title, systemImage: symbol) }.buttonStyle(.bordered).controlSize(.large)
+        Button(action: action) {
+            Label(title, systemImage: symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
+                .padding(.horizontal, 12).frame(height: 28)
+                .background { CardChipBackground(shape: Capsule()) }
+                .overlay { Capsule().fill(Color.primary.opacity(hover ? 0.12 : 0)) }
+                .contentShape(Capsule())
         }
+        .buttonStyle(PressStyle())
+        .onHover { on in withAnimation(HomeMotion.hover) { hover = on } }
     }
 }
 

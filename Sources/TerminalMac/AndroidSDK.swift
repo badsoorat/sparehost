@@ -93,8 +93,16 @@ enum AndroidSDK {
         var env = ProcessInfo.processInfo.environment
         env["ANDROID_HOME"] = root.path
         env["ANDROID_SDK_ROOT"] = root.path
+        env["TMPDIR"] = temporary.path + "/"
         return env
     }
+    /// This account's own temporary folder, closed to others. The emulator hands over its picture only in a file there (or in
+    /// /tmp): anywhere else, such as the phone's own folder in Application Support, it answers "Rejected shared memory handle".
+    static let temporary: URL = {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        let n = confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count)
+        return (n > 0 && n <= buffer.count ? URL(fileURLWithPath: String(cString: buffer)) : FileManager.default.temporaryDirectory).resolvingSymlinksInPath()
+    }()
     static func adb(_ serial: String, _ arguments: [String], seconds: Double = 30) async -> (status: Int32, text: String) {
         let r = await run(adb, ["-s", serial] + arguments, seconds: seconds)
         return (r.status, String(decoding: r.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))

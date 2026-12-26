@@ -130,7 +130,7 @@ final class TabGestures: NSObject, NSMenuDelegate {
 
     // MARK: The ×
 
-    /// Where the × sits in a tab: at its right edge, in the room the label's trailing em space leaves.
+    /// Where the × sits in a tab: at its right edge, in the room TabStrip.fitted leaves beside the name.
     private static func closeRect(in tab: NSRect) -> NSRect {
         NSRect(x: tab.maxX - 23, y: tab.midY - 8, width: 16, height: 16)
     }

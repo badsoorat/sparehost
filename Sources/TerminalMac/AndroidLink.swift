@@ -164,6 +164,8 @@ final class AndroidLink: PhoneLink {
     var onFrame: (() -> Void)?
     /// The control line closed (the emulator stopped).
     var onClosed: (() -> Void)?
+    /// The first picture came.
+    var onLive: (() -> Void)?
     private(set) var surface: IOSurface?
     private let connection: GRPCConnection
     private let frames: Frames
@@ -178,8 +180,10 @@ final class AndroidLink: PhoneLink {
         f.arrived = { [weak self] s in
             DispatchQueue.main.async { MainActor.assumeIsolated {
                 guard let self else { return }
+                let first = self.surface == nil
                 self.surface = s
                 self.onFrame?()
+                if first { self.onLive?() }
             } }
         }
         input = c.call("streamInputEvent", nil, more: true)
@@ -188,7 +192,7 @@ final class AndroidLink: PhoneLink {
         })
     }
 
-    func close() { onClosed = nil; onFrame = nil; connection.close(); surface = nil }
+    func close() { onClosed = nil; onFrame = nil; onLive = nil; connection.close(); surface = nil }
 
     // MARK: Touch and keys
 

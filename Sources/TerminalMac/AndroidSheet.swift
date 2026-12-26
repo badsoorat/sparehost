@@ -51,7 +51,9 @@ final class AndroidNewModel: ObservableObject {
 
     var downloadBytes: Int64 { selected.map { AndroidSDK.missing($0, catalog).reduce(Int64(0)) { $0 + $1.file.bytes } } ?? 0 }
     var needBytes: Int64 { AndroidEmulator.needs(download: downloadBytes) }
-    var canCreate: Bool { ready && selected != nil && needBytes < MachineLibrary.shared.freeSpace }
+    var canCreate: Bool { ready && selected != nil && needBytes < free }
+    /// What is empty right now: the emulator goes by this, not by what macOS could clear away.
+    var free: Int64 { DiskSpace.empty(at: MachineLibrary.shared.store.root) }
 }
 
 struct AndroidSheetPart: View {
@@ -120,7 +122,7 @@ struct AndroidSheetPart: View {
             }
         }
         Section {
-            let free = MachineLibrary.shared.freeSpace
+            let free = model.free
             LabeledContent("Disk space") {
                 Text("Needs \(gb(model.needBytes)) · \(gb(free)) available").monospacedDigit().foregroundStyle(.secondary)
             }
@@ -149,7 +151,7 @@ extension NewMachineModel {
         guard let v = android.selected else { return }
         let device = android.device, memory = AndroidEmulator.memory(hostBytes: ProcessInfo.processInfo.physicalMemory)
         let arguments = ["--display-name", title, "--version", v.api, "--device", device.id]
-        let placeholder = Machine(name: id, cpu: 4, memoryGiB: memory, diskGiB: AndroidEmulator.diskGiB(freeBytes: MachineLibrary.shared.freeSpace) ?? 0, width: device.width, height: device.height,
+        let placeholder = Machine(name: id, cpu: 4, memoryGiB: memory, diskGiB: AndroidEmulator.diskGiB(freeBytes: android.free) ?? 0, width: device.width, height: device.height,
                                   installed: false, displayName: title, osVersion: v.name, osBuild: v.api, os: .android,
                                   device: device.id, deviceName: device.name)
         onCreate(InstallJob(name: id, title: title, arguments: arguments, placeholder: placeholder))

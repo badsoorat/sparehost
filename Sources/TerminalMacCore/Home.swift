@@ -67,10 +67,19 @@ public enum HomeSummary {
 public enum DiskSpace {
     /// Free space for the folder (or the nearest folder above it that exists), as macOS offers it to important files.
     public static func free(at url: URL) -> Int64 {
+        let values = try? existing(url).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return values?.volumeAvailableCapacityForImportantUsage ?? 0
+    }
+    /// Only what is empty this moment, without what macOS would clear away for important files: Google's emulator counts this,
+    /// and refuses to make a phone's storage when it is too little.
+    public static func empty(at url: URL) -> Int64 {
+        let values = try? existing(url).resourceValues(forKeys: [.volumeAvailableCapacityKey])
+        return Int64(values?.volumeAvailableCapacity ?? 0)
+    }
+    private static func existing(_ url: URL) -> URL {
         var probe = url
         while !FileManager.default.fileExists(atPath: probe.path), probe.path != "/" { probe.deleteLastPathComponent() }
-        let values = try? probe.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        return values?.volumeAvailableCapacityForImportantUsage ?? 0
+        return probe
     }
 
     /// What a folder really takes: the disk image is sparse, so its size on disk, not its 64 GB length, is counted.

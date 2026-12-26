@@ -48,13 +48,13 @@ extension CLI {
         }
         let missing = AndroidSDK.missing(version, catalog)
         let bytes = missing.reduce(Int64(0)) { $0 + $1.file.bytes }
-        let free = DiskSpace.free(at: store.root), needs = AndroidEmulator.needs(download: bytes)
+        let free = DiskSpace.empty(at: store.root), needs = AndroidEmulator.needs(download: bytes)
         guard free > needs else {
             throw Failure(String(format: "Not enough disk space for an Android phone: it needs %.0f GB, and %.0f GB is free.", Double(needs) / 1e9, Double(free) / 1e9))
         }
         if !missing.isEmpty { try await AndroidSDK.install(missing) }
 
-        guard let fits = AndroidEmulator.diskGiB(freeBytes: DiskSpace.free(at: store.root)) else {
+        guard let fits = AndroidEmulator.diskGiB(freeBytes: DiskSpace.empty(at: store.root)) else {
             throw Failure("Not enough disk space left for the phone itself. Free at least 10 GB and try again; nothing downloads twice.")
         }
         let disk = askedDisk ?? fits

@@ -199,7 +199,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     /// What a tab shows: its title with an em space each side, room for the × that appears there under the pointer
     /// (TabGestures), so the × never covers the name.
-    func tabLabel(_ name: String) -> String { "\u{2003}\(tabTitle(name))\u{2003}" }
+    func tabLabel(_ name: String) -> String { TabStrip.fitted(tabTitle(name)) }
 
     func select(_ name: String) {
         guard tabs.contains(name) || (hasHome && name == Self.homeID) else { return }
