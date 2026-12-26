@@ -54,7 +54,7 @@ public enum SettingsCatalog {
     public static let onWindows: Set<String> = ["clipboard", "sound", "passwordless", "awake", "memory"]
     public static func macOnly(_ name: String) -> String { "\(name) is only for a virtual Mac. A Windows machine has: \(onWindows.sorted().joined(separator: ", "))." }
     /// What an Android phone has of them; an iPhone or iPad has none.
-    public static let onAndroid: Set<String> = ["sound", "memory"]
+    public static let onAndroid: Set<String> = ["clipboard", "sound", "memory"]
     /// The settings a machine has.
     public static func machine(_ guest: GuestOS) -> [SettingInfo] {
         all.filter { $0.scope == .machine && refusal($0.name, guest) == nil }

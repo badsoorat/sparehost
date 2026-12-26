@@ -100,9 +100,10 @@ final class AndroidEmulatorTests: XCTestCase {
         XCTAssertEqual(m.title, "Android tablet")
         let back = try JSONDecoder().decode(Machine.self, from: JSONEncoder().encode(m))
         XCTAssertTrue(back.isAndroid && back.isPhone && !back.isIOS)
-        XCTAssertEqual(SettingsCatalog.machine(.android).map(\.name).sorted(), ["memory", "sound"])
+        XCTAssertEqual(SettingsCatalog.machine(.android).map(\.name).sorted(), ["clipboard", "memory", "sound"])
         XCTAssertTrue(SettingsCatalog.machine(.ios).isEmpty)
-        XCTAssertNotNil(SettingsCatalog.refusal("clipboard", .android))
+        XCTAssertNil(SettingsCatalog.refusal("clipboard", .android))
+        XCTAssertNotNil(SettingsCatalog.refusal("passwordless", .android))
         XCTAssertNil(SettingsCatalog.refusal("clipboard", .windows))
     }
 
@@ -116,6 +117,21 @@ final class AndroidEmulatorTests: XCTestCase {
         XCTAssertEqual(p.status, "Step 2 of 2: installing Android 14…")
         XCTAssertTrue(p.read("Android is ready: Pixel 8 on Android 14 in “x”."))
         XCTAssertEqual(p.percent, 100)
+    }
+
+    // MARK: Clipboard
+
+    func testClipboardTakesTextAndLinks() {
+        XCTAssertEqual(AndroidEmulator.clipboardKinds(of: ["public.html", "public.utf8-plain-text", "public.url", "public.png"]), ["public.utf8-plain-text"])
+        XCTAssertEqual(AndroidEmulator.clipboardKinds(of: ["public.url"]), ["public.url"])
+        XCTAssertEqual(AndroidEmulator.clipboardKinds(of: ["public.png", "public.file-url"]), [], "a picture or a file doesn't go")
+        let text = { (s: String) in ["public.utf8-plain-text": Data(s.utf8)] }
+        XCTAssertEqual(AndroidEmulator.clipboardText([text("नमस्ते 👋")]), "नमस्ते 👋")
+        XCTAssertEqual(AndroidEmulator.clipboardText([text("a"), text(""), ["public.url": Data("https://example.com".utf8)]]), "a\nhttps://example.com")
+        XCTAssertNil(AndroidEmulator.clipboardText([["public.png": Data([1])]]))
+        var clip = GRPCWire.Message(); clip.string(1, "é")
+        XCTAssertEqual(AndroidEmulator.clipboardText(message: clip.data), "é")
+        XCTAssertEqual(AndroidEmulator.clipboardText(message: Data()), "")
     }
 
     // MARK: The control line's format

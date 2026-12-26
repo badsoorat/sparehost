@@ -65,6 +65,8 @@ public final class ClipboardSync {
     /// Windows: its helper forgets everything when the line ends (a restart, another person signing in), and says by itself
     /// when it goes. So quiet is never taken for gone (a pause, this Mac asleep), and a new line gets this Mac's copy again.
     public var forgetful = false
+    /// Who is at the other end, for the log.
+    public var otherName = "Sparehost Companion"
     /// What is on the clipboard now was copied on this side.
     var copiedHere = false
     private var emptyLooks = 0
@@ -141,7 +143,7 @@ public final class ClipboardSync {
         if side == .host {
             if forgetful, copiedHere { handled = -1 }
             line?.send(["t": "state", "on": on])
-            log("clipboard: Sparehost Companion is on the line")
+            log("clipboard: \(otherName) is on the line")
         } else {
             line?.send(["t": "hello", "build": build])
         }
@@ -203,7 +205,7 @@ public final class ClipboardSync {
         otherBuild = nil
         hostOn = false
         if side == .guest && on { on = false; sender.offer(nil); receiver.clear(); log("clipboard: the line to Sparehost closed") }
-        if side == .host { log("clipboard: Sparehost Companion left the line") }
+        if side == .host { log("clipboard: \(otherName) left the line") }
     }
 
     func tick() {

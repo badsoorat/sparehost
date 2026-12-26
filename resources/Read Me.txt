@@ -60,7 +60,7 @@ Sync clipboard (the clipboard button in the toolbar, or Machine > Sync Clipboard
 copy on this Mac or a virtual Mac can be pasted on the other: text, links, formatted text, images and passwords.
 Copied files stay on their own Mac. Set up once in each virtual Mac: open Finder, choose Go > Go to Folder, type
 /Volumes/My Shared Files/tools and open Sparehost Companion. It then runs in the background there and opens at
-every login.
+every login. With an Android phone (1.4.2) text and links go both ways, and there is nothing to set up in the phone.
 
 Sound and microphone (1.1.4): every virtual Mac plays through this Mac's speakers and hears its microphone, at the
 same time as this Mac, so you can join a meeting from a virtual Mac. macOS asks once whether Sparehost may use the

@@ -561,6 +561,7 @@ struct MachinePane: View {
                     Text("Google's Android Emulator. No lock screen, and its screen stays on, so it is always ready.").foregroundStyle(.secondary)
                 }
                 Section {
+                    clipboard("Copy text on this Mac or the phone, paste it on the other. Pictures and files don't cross.")
                     Toggle(isOn: Binding(get: { model.sound }, set: { model.setSound($0) })) {
                         Text("Sound")
                         Text("Plays through this Mac's speakers. " + model.soundNote)

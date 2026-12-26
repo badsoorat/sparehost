@@ -39,6 +39,7 @@
 
 import AppKit
 import Virtualization
+import TerminalMacCore
 
 private var toolbarPrefs: UserDefaults { SparehostPrefs.defaults }
 
@@ -106,7 +107,7 @@ struct ClipboardToggle {
     var openGuest: (@escaping (Companion.Outcome, String?) -> Void) -> Void = { $0(.failed, nil) }
     /// Whether opening it is for Sparehost to do now, or it comes by itself.
     var mayOpen: () -> Bool = { true }
-    var isWindows = false
+    var system = GuestOS.macOS
 }
 
 // MARK: - Mute microphone's toggle
@@ -474,7 +475,11 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     }
 
     private func clipboardTip(on: Bool) -> String {
-        let windows = clipboard?.isWindows == true
+        let windows = clipboard?.system == .windows
+        if clipboard?.system == .android {
+            guard on else { return "Sync clipboard: off. Click to share copied text with the phone." }
+            return clipboard?.guestThere() == true ? "Sync clipboard: on. Text you copy on this Mac or the phone can be pasted on the other." : "Sync clipboard: on, connecting to the phone"
+        }
         guard on else { return "Sync clipboard: off. Click to share the clipboard with \(windows ? "Windows" : "the virtual Mac")." }
         if windows, let clipboard, !clipboard.guestThere() {
             return clipboard.mayOpen() ? "Sync clipboard: on, adding Sparehost Companion to Windows" : "Sync clipboard: on. It starts once Windows shows its desktop (sign in there)."
@@ -550,7 +555,7 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
             if outcome == .running { self.interruptedTries = 0 }
             guard outcome == .failed || outcome == .interrupted, let window = self.window, window.attachedSheet == nil else { return }
             let alert = NSAlert()
-            if clipboard.isWindows {
+            if clipboard.system == .windows {
                 guard clipboard.isOn() else { return }
                 alert.messageText = "The clipboard isn't shared with Windows yet"
                 alert.informativeText = (why ?? "Sparehost couldn't add Sparehost Companion to Windows. Restart it, then try again.")

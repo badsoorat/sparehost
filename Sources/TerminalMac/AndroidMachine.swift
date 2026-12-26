@@ -42,7 +42,9 @@ final class AndroidRuntime: PhoneRuntime {
     let device: AndroidEmulator.Device
     var serial: String { AndroidEmulator.serial(port: port) }
     var stopDeadline: Date?
-    var clipboard: ClipboardSync? { nil }
+    /// Sync clipboard, from when Android is running.
+    private(set) var phoneClipboard: AndroidClipboard?
+    var clipboard: ClipboardSync? { phoneClipboard?.sync }
     var onStop: ((AndroidRuntime, Error?) -> Void)?
     var onShow: (() -> Void)?
     var onHide: (() -> Void)?
@@ -80,6 +82,12 @@ final class AndroidRuntime: PhoneRuntime {
             d?.bar.keepOnTop = on
         }
         bar.backIntoSparehost = { MachineWindowController.containing(name)?.mergeAll() }
+        bar.clipboardOn = { [weak self] in self?.clipboard?.on }
+        bar.toggleClipboard = { [weak self] in
+            guard let sync = self?.clipboard else { return }
+            sync.setOn(!sync.on)
+            SparehostPrefs.set(sync.on, vm: name, "syncClipboard")
+        }
         return d
     }()
     var screenView: NSView { view }
@@ -182,6 +190,8 @@ final class AndroidRuntime: PhoneRuntime {
         if link?.surface == nil { screen.status = Self.connecting }
         if link == nil { connect(folder) }   // it broke in the last second of starting, when nothing else tries again
         log("Android: \(device.name) is running as \(serial).")
+        phoneClipboard = AndroidClipboard(port: control, token: AndroidSDK.controlToken(port: control), log: log)
+        if SparehostPrefs.bool(vm: name, "syncClipboard", default: false) { clipboard?.setOn(true) }
         NotificationCenter.default.post(name: MachineLibrary.changed, object: name)
     }
 
@@ -322,6 +332,7 @@ final class AndroidRuntime: PhoneRuntime {
         link?.close(); link = nil
         screen.link = nil
         if lock >= 0 { close(lock); lock = -1 }
+        phoneClipboard?.stop(); phoneClipboard = nil
         log("Android: stopped.")
         onStop?(self, error)
     }
@@ -427,7 +438,7 @@ enum AndroidDrive {
                     await pause(50)
                 }
             } else {   // é, emoji, Hindi…, or a long text: through the phone's clipboard
-                await link.setClipboard(text)
+                await runtime.phoneClipboard?.put(text)
                 await pause(300)
                 guard await AndroidSDK.adb(runtime.serial, ["shell", "input", "keyevent", "279"]).status == 0 else { throw Failure("Couldn't paste the text. Nothing was typed.") }
             }

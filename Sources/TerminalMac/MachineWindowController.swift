@@ -282,13 +282,13 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         if let window, window.backgroundColor == .clear { applyPhoneWindow(library.phones[name], view: library.phones[name]?.view, fullScreen: inFullScreen) }
     }
 
-    /// The buttons act on a virtual Mac: they hide on Home, and a Windows machine has only Sync clipboard.
+    /// The buttons act on a virtual Mac: they hide on Home, and a Windows machine or an Android phone has only Sync clipboard.
     private func refreshVMButtons() {
         guard #available(macOS 15.0, *) else { return }
         let vmItems = Set(bar.trailingItemIdentifiers).subtracting([.space, .flexibleSpace])
         for item in window?.toolbar?.items ?? [] where vmItems.contains(item.itemIdentifier) {
-            item.isHidden = onHome || library.phones[selected] != nil
-                || (library.isWindows(selected) && item.itemIdentifier != WindowToolbar.clipboardItemID)
+            item.isHidden = onHome || library.phones[selected] is IOSRuntime
+                || ((library.isWindows(selected) || library.phones[selected] is AndroidRuntime) && item.itemIdentifier != WindowToolbar.clipboardItemID)
         }
         for item in window?.toolbar?.items ?? [] where item.itemIdentifier == Self.newItemID { item.isHidden = !onHome }
     }
@@ -337,7 +337,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
             starting.remove(name)
             showSetupBanner(false)
             show(phone.view)
-            bar.retarget(view: nil, sharp: false, clipboard: nil, mic: nil, vmName: name)
+            bar.retarget(view: nil, sharp: false, clipboard: toggle(for: phone), mic: nil, vmName: name)
             return
         }
         if let windows = library.windows[name] {
@@ -518,7 +518,13 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
                                    if case .failed(let why) = await GuestSwitches.ready(exchange, note: { _ in }) { done(.failed, why) } else { done(.running, nil) }
                                } },
                                // Once it is in Windows it comes by itself, when someone signs in.
-                               mayOpen: { !WindowsCompanionSetup.isIn(directory) }, isWindows: true)
+                               mayOpen: { !WindowsCompanionSetup.isIn(directory) }, system: .windows)
+    }
+
+    /// Android needs nothing inside the phone, so there is nothing to open. An iPhone has no Sync clipboard.
+    private func toggle(for phone: PhoneRuntime) -> ClipboardToggle? {
+        guard let sync = phone.clipboard else { return nil }
+        return ClipboardToggle(isOn: { sync.on }, set: { sync.setOn($0) }, guestThere: { sync.otherSideThere }, mayOpen: { false }, system: .android)
     }
 
     /// Mute microphone (1.1.4.1): nil when it started without a microphone (the button dims).

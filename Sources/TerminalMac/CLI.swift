@@ -321,7 +321,7 @@ final class CLI {
                                 screen sharp|standard (while it's off); while it runs: mute (its microphone, live)
                                 and share-camera (this Mac's camera, live).
                                 A Windows machine has clipboard, sound, passwordless and awake
-                                An Android phone has sound
+                                An Android phone has clipboard (text) and sound
     set NAME memory GB          A desktop's or an Android phone's memory, such as 8; applies the next time it starts
     set SETTING on|off          Sparehost's: toolbar-in-full-screen, ask-before-closing-tab,
                                 check-updates, install-updates

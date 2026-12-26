@@ -39,6 +39,9 @@ final class IOSBarModel: ObservableObject {
     var toggleFullScreen: () -> Void = {}
     var setKeepOnTop: (Bool) -> Void = { _ in }
     var backIntoSparehost: () -> Void = {}
+    /// Sync clipboard, on an Android phone: nil until it can be switched.
+    var clipboardOn: () -> Bool? = { nil }
+    var toggleClipboard: () -> Void = {}
     var openMenu: () -> Void = {}
 
     /// The device menu, for the frame's button and the Virtual Machine menu: the models made on this card, then new ones.
@@ -384,6 +387,7 @@ final class PhoneFrameView: WindowDragView {
         add("Lock", "l") { [bar] in bar.lock() }
         add("Screenshot to Desktop", "s", [.command, .shift]) { [bar] in bar.screenshot() }
         add("Keep on Top", "t", [.command, .option], state: bar.keepOnTop) { [bar] in bar.setKeepOnTop(!bar.keepOnTop) }
+        if let on = bar.clipboardOn() { add("Sync Clipboard", state: on) { [bar] in bar.toggleClipboard() } }
         add("Enter Full Screen", "f", [.command, .control]) { [bar] in bar.toggleFullScreen() }
         menu.addItem(.separator())
         add("Back into Sparehost") { [bar] in bar.backIntoSparehost() }
@@ -432,11 +436,22 @@ final class IOSDeviceView: NSView {
         addSubview(phoneFrame)
         addSubview(screen)
         barBack.wantsLayer = true
-        barBack.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.92).cgColor
+        colorBar()
         barBack.addSubview(barHost)
         addSubview(barBack)
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// A layer keeps the color it was given, so the bar gets it again when the Mac goes light or dark.
+    private func colorBar() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            barBack.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.92).cgColor
+        }
+    }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        colorBar()
+    }
 
     override func layout() {
         super.layout()

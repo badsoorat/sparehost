@@ -235,6 +235,26 @@ public enum AndroidEmulator {
         return ports.first { !others.contains($0) && isFree($0) } ?? ports.first(where: isFree)
     }
 
+    // MARK: Clipboard
+
+    public static let plainText = "public.utf8-plain-text"
+    /// The emulator's clipboard line carries text only: a copy's text, or the address of a copied link.
+    public static func clipboardKinds(of types: [String]) -> [String] {
+        [plainText, "public.url"].first(where: types.contains).map { [$0] } ?? []
+    }
+    /// The text of a copy; several copied items go as lines. Nil: there is no text in it.
+    public static func clipboardText(_ items: [[String: Data]]) -> String? {
+        let texts = items.compactMap { ($0[plainText] ?? $0["public.url"]).flatMap { String(data: $0, encoding: .utf8) } }.filter { !$0.isEmpty }
+        return texts.isEmpty ? nil : texts.joined(separator: "\n")
+    }
+    /// The text in the emulator's message; empty when the phone's clipboard has none.
+    public static func clipboardText(message: Data) -> String {
+        for case let (1, .bytes(text)) in GRPCWire.fields(message) { return String(decoding: text, as: UTF8.self) }
+        return ""
+    }
+    /// Android hands a copy to an app in one piece of at most 1 MB, two bytes a letter.
+    public static let clipboardLimit = 400_000
+
     // MARK: Keys
 
     /// Android's own key numbers for `adb shell input keyevent`, by the names Sparehost's agents use.

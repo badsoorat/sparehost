@@ -236,12 +236,6 @@ final class AndroidLink: PhoneLink {
         k.string(5, text)
         event(1, k.data)
     }
-    /// Puts text on the phone's clipboard, for what a US keyboard doesn't have (é, emoji, Hindi).
-    func setClipboard(_ text: String) async {
-        var c = GRPCWire.Message()
-        c.string(1, text)
-        await withCheckedContinuation { done in connection.call("setClipboard", c.data, onEnd: { done.resume() }) }
-    }
 
     /// The screen as a picture, for cards and agents.
     func picture() -> CGImage? {

@@ -39,7 +39,7 @@ touching your own desktop.
   awake. A switch in New Virtual Machine, or `sparehost setup NAME`.
 - **A toolbar outside the virtual Mac:** move between its desktops, open Mission Control, sync the clipboard.
 - **Tabs that behave like tabs:** drag one out to see both side by side, merge them back, close one to shut it down.
-- **Sync clipboard** between your Mac and a virtual Mac or Windows, both ways: text, links, formatted text, images, and copied files and folders. Copies go over a direct line that joins Sparehost and that one virtual machine only: no network, no shared files.
+- **Sync clipboard** between your Mac and a virtual Mac or Windows, both ways: text, links, formatted text, images, and copied files and folders. With an Android phone (1.4.2): text and links, both ways. Copies go over a direct line that joins Sparehost and that one virtual machine only: no network, no shared files.
 - **Switches that change the virtual Mac's own settings:** make it passwordless (no macOS password, logs in by
   itself), keep it unlocked (no password after sleep), keep it awake (no sleep, no screen saver).
 - **For AI agents:** the `sparehost` command and an MCP server take screenshots, click, type and press keys inside
