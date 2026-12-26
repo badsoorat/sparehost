@@ -24,7 +24,7 @@ final class IOSRuntime: RunningMachine {
     private var finished = false
     private(set) var stopping = false
     private(set) var startedAt = Date()
-    private var link: SimulatorLink?
+    private(set) var link: SimulatorLink?
     private(set) var model: IOSSimulator.Model?
     private(set) var udid: String?
     private var developer: URL?
@@ -51,6 +51,8 @@ final class IOSRuntime: RunningMachine {
         let bar = d.bar, name = machine.name
         bar.pick = { [weak self] id in Task { @MainActor in await self?.switchTo(id) } }
         bar.home = { [weak self] in Task { @MainActor in await self?.home() } }
+        bar.appSwitcher = { [weak self] in Task { @MainActor in await self?.appSwitcher() } }
+        bar.spotlight = { [weak self] in Task { @MainActor in await self?.spotlight() } }
         bar.lock = { [weak self] in Task { @MainActor in await self?.lockScreen() } }
         bar.screenshot = { [weak self] in Task { @MainActor in
             if let url = await self?.saveScreenshot() { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { NSSound.beep() }
@@ -243,6 +245,8 @@ final class IOSRuntime: RunningMachine {
     // MARK: Buttons
 
     func home() async { await link?.home() }
+    func appSwitcher() async { await link?.appSwitcher() }
+    func spotlight() async { await link?.spotlight() }
     func lockScreen() async { await link?.lock() }
 
     /// Saves a screenshot to the Desktop, as the Simulator does.

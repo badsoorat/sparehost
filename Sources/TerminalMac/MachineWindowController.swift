@@ -265,12 +265,16 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
     /// An iPhone alone in its window (pulled out of Sparehost) is the phone itself, at its true size (IOSWindow.swift).
     private func refreshPhoneWindow() {
         let shown = onHome ? nil : library.phones[selected]
-        applyPhoneWindow(isPhoneAlone ? shown : nil, view: shown?.view, fullScreen: inFullScreen)
+        applyPhoneWindow(phoneAlone != nil ? shown : nil, view: shown?.view, fullScreen: inFullScreen)
     }
-    private var isPhoneAlone: Bool {
-        guard !hasHome, tabs.count == 1, selected == tabs[0], let phone = library.phones[selected] else { return false }
-        return phone.stateName == "running" || phone.stateName == "starting"
+    /// The iPhone alone in this window, running: the window is the phone.
+    var phoneAlone: IOSRuntime? {
+        guard !hasHome, tabs.count == 1, selected == tabs[0], let phone = library.phones[selected] else { return nil }
+        return phone.stateName == "running" || phone.stateName == "starting" ? phone : nil
     }
+    private var isPhoneAlone: Bool { phoneAlone != nil }
+    /// The iPhone shown in this window, alone or in a tab: the View and Virtual Machine menus act on it.
+    var phoneShown: IOSRuntime? { onHome ? nil : library.phones[selected] }
 
     /// The iPhone showed another model: the phone window takes its size.
     func deviceChanged(_ name: String) {
@@ -814,7 +818,11 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         if hasHome { homeModel.closeSheets() }
     }
 
-    func windowDidResize(_ notification: Notification) { fitTabStrip() }
+    func windowDidResize(_ notification: Notification) {
+        fitTabStrip()
+        // AppKit lays the title bar out again on a resize: the phone window's buttons go back to the frame's top.
+        if window?.backgroundColor == .clear, let view = phoneAlone?.view { placePhoneLights(shown: view.frameShown) }
+    }
 
     /// The tabs' row takes what the title bar leaves after the window's buttons, Home and the buttons at the right.
     private func fitTabStrip() {
@@ -831,6 +839,10 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         if let view = container.subviews.first, view is VZVirtualMachineView || view is WindowsScreenView { window?.makeFirstResponder(view) }
         if let phone = container.subviews.first as? IOSDeviceView { window?.makeFirstResponder(phone.screen) }
         WindowToolbar.applyFullScreenBar()   // the full-screen toolbar setting may have changed since it went full screen
+        if window?.backgroundColor == .clear, let view = phoneAlone?.view { placePhoneLights(shown: view.frameShown) }
+    }
+    func windowDidResignKey(_ notification: Notification) {
+        if window?.backgroundColor == .clear, let view = phoneAlone?.view { placePhoneLights(shown: view.frameShown) }
     }
 
     // In full screen the phone window is a window like any other (its size freed, its toolbar and buttons back), so

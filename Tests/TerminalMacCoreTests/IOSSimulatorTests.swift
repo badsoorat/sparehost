@@ -76,4 +76,13 @@ final class IOSSimulatorTests: XCTestCase {
         XCTAssertEqual(S.trueSize(pad, landscape: true, macPointsPerInch: 128.5, fits: CGSize(width: 1470, height: 923)).percent, 100)
         XCTAssertNil(S.model(identifier: "x", name: "x", capabilities: ["capabilities": ["main-screen-width": 1]]))
     }
+
+    func testPhoneSizesFollowIPhoneMirroring() {
+        let actual = CGSize(width: 318, height: 701)
+        XCTAssertEqual(S.phoneSize(actual, step: -1, fits: CGSize(width: 1470, height: 900)), CGSize(width: 212, height: 467))
+        XCTAssertEqual(S.phoneSize(actual, step: 0, fits: CGSize(width: 1470, height: 900)), actual)
+        XCTAssertEqual(S.phoneSize(actual, step: 1, fits: CGSize(width: 1470, height: 920)), CGSize(width: 410, height: 904))
+        XCTAssertEqual(S.phoneSize(actual, step: 1, fits: CGSize(width: 1470, height: 841)), CGSize(width: 382, height: 841))   // as big as fits
+        XCTAssertNil(S.phoneSize(actual, step: 1, fits: CGSize(width: 1470, height: 720)))   // hardly bigger: Larger is off
+    }
 }

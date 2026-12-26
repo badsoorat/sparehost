@@ -36,6 +36,9 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     private var windowMenu: NSMenu?
     private var library: MachineLibrary { .shared }
     private var front: MachineWindowController? { MachineWindowController.front }
+    /// Menu items for an iPhone or iPad in front (View, Virtual Machine): shown only then.
+    static let phoneTag = 4_127, phoneAliasTag = 4_128
+    private weak var phoneDevicesMenu: NSMenu?
     /// The front tab's virtual Mac; nil on Home (for what acts on a virtual Mac's screen: keys, clipboard, tabs).
     private var frontName: String? { front.flatMap { $0.onHome ? nil : $0.selected } }
     /// What the Virtual Mac menu acts on: the front tab's virtual Mac, or on Home the selected card (1.1.0: every
@@ -346,6 +349,26 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         edit.addItem(NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
 
         let view = NSMenu(title: "View")
+        // An iPhone or iPad in front: iPhone Mirroring's View menu, word for word, then Keep on Top. Hidden otherwise.
+        for (title, action, key, mods, symbol) in [
+            ("Home Screen", #selector(phoneHomeScreen(_:)), "1", NSEvent.ModifierFlags.command, "circle.grid.3x3.fill"),
+            ("App Switcher", #selector(phoneAppSwitcher(_:)), "2", .command, "iphone.app.switcher"),
+            ("Spotlight", #selector(phoneSpotlight(_:)), "3", .command, "magnifyingglass"),
+            ("-", #selector(phoneHomeScreen(_:)), "", .command, ""),
+            ("Larger", #selector(phoneLarger(_:)), "+", .command, "plus.magnifyingglass"),
+            ("Larger", #selector(phoneLarger(_:)), "=", .command, ""),   // Command-= too, the + key without Shift
+            ("Actual Size", #selector(phoneActualSize(_:)), "0", .command, "iphone"),
+            ("Smaller", #selector(phoneSmaller(_:)), "-", .command, "minus.magnifyingglass"),
+            ("Keep on Top", #selector(phoneKeepOnTop(_:)), "t", [.command, .option], "pin"),
+            ("-", #selector(phoneHomeScreen(_:)), "", .command, ""),
+        ] {
+            if title == "-" { let sep = NSMenuItem.separator(); sep.tag = Self.phoneTag; view.addItem(sep); continue }
+            let entry = item(title, action, key: key, symbol: symbol.isEmpty ? nil : symbol)
+            entry.keyEquivalentModifierMask = mods
+            entry.tag = key == "=" ? Self.phoneAliasTag : Self.phoneTag
+            entry.isHidden = key == "="
+            view.addItem(entry)
+        }
         view.addItem(NSMenuItem(title: "Hide Toolbar", action: #selector(NSWindow.toggleToolbarShown(_:)), keyEquivalent: ""))
         view.addItem(NSMenuItem(title: "Customize Toolbar…", action: #selector(NSWindow.runToolbarCustomizationPalette(_:)), keyEquivalent: ""))
         view.addItem(.separator())
@@ -365,6 +388,21 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         view.addItem(full)
 
         let machine = NSMenu(title: "Virtual Machine")
+        view.delegate = self
+        machine.delegate = self
+        // An iPhone or iPad in front: its own actions. Hidden otherwise.
+        let lockItem = item("Lock", #selector(phoneLock(_:)), key: "l", symbol: "lock")
+        let shotItem = item("Screenshot to Desktop", #selector(phoneScreenshot(_:)), key: "s", symbol: "camera")
+        shotItem.keyEquivalentModifierMask = [.command, .shift]
+        let devicesItem = NSMenuItem(title: "iPhone or iPad", action: nil, keyEquivalent: "")
+        devicesItem.image = NSImage(systemSymbolName: "iphone", accessibilityDescription: nil)
+        let devices = NSMenu(title: "iPhone or iPad")
+        devices.delegate = self
+        devicesItem.submenu = devices
+        phoneDevicesMenu = devices
+        let backItem = item("Back into Sparehost", #selector(phoneBack(_:)), symbol: "rectangle.stack")
+        let phoneSep = NSMenuItem.separator()
+        for entry in [lockItem, shotItem, devicesItem, backItem, phoneSep] { entry.tag = Self.phoneTag; machine.addItem(entry) }
         let openItem = item("Open", #selector(openMachine(_:)), key: "o", symbol: "macwindow")
         machine.addItem(openItem)
         machine.addItem(.separator())
@@ -437,6 +475,17 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
 
     /// Window menu: the virtual Macs that are off, to start ("Open “macOS Sonoma”"), as Home's cards do.
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === phoneDevicesMenu {
+            menu.removeAllItems()
+            guard let bar = front?.phoneShown?.view.bar else { return }
+            for entry in bar.deviceMenu().items { entry.menu?.removeItem(entry); menu.addItem(entry) }
+            return
+        }
+        // The phone's items show only while an iPhone or iPad is in front.
+        let phone = front?.phoneShown != nil
+        for entry in menu.items where entry.tag == Self.phoneTag || entry.tag == Self.phoneAliasTag {
+            entry.isHidden = !phone || entry.tag == Self.phoneAliasTag
+        }
         guard menu === windowMenu, library.isApp else { return }
         for old in menu.items where old.representedObject is String && old.action == #selector(openClosedMachine(_:)) { menu.removeItem(old) }
         while menu.items.last?.isSeparatorItem == true, menu.items.last?.tag == 77 { menu.removeItem(at: menu.items.count - 1) }
@@ -460,6 +509,20 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
         let title = name.map { library.title($0) } ?? "This Virtual Machine"
         let isMachine = name != nil
         switch item.action {
+        case #selector(phoneHomeScreen(_:)), #selector(phoneAppSwitcher(_:)), #selector(phoneSpotlight(_:)), #selector(phoneLock(_:)),
+             #selector(phoneScreenshot(_:)):
+            return front?.phoneShown?.stateName == "running"
+        case #selector(phoneKeepOnTop(_:)):
+            item.state = phoneBar?.keepOnTop == true ? .on : .off
+            return front?.phoneAlone != nil && front?.window?.styleMask.contains(.fullScreen) == false
+        case #selector(phoneBack(_:)): return front?.phoneAlone != nil
+        case #selector(phoneLarger(_:)), #selector(phoneSmaller(_:)):
+            guard let front, let phone = front.phoneAlone else { return false }
+            return front.canSetPhoneSize(MachineWindowController.phoneSizeStep(phone.name) + (item.action == #selector(phoneLarger(_:)) ? 1 : -1))
+        case #selector(phoneActualSize(_:)):
+            guard let front, let phone = front.phoneAlone else { return false }
+            item.state = MachineWindowController.phoneSizeStep(phone.name) == 0 ? .on : .off
+            return front.canSetPhoneSize(0)
         case #selector(newVirtualMachine(_:)), #selector(showHome(_:)):
             return library.isApp   // only disk space limits how many; the form says if it's short
         case #selector(closeTab(_:)):
@@ -561,6 +624,24 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     @objc func deleteMachine(_ sender: Any?) { if let front, let name = targetName { MachineEditing.delete(name, on: front.window) } }
     @objc func moveTabToNewWindow(_ sender: Any?) { if let front, let name = frontName { front.moveToNewWindow(name) } }
     @objc func mergeAllWindows(_ sender: Any?) { front?.mergeAll() }
+
+    // MARK: iPhone and iPad (View and Virtual Machine menus)
+
+    private var phoneBar: IOSBarModel? { front?.phoneShown?.view.bar }
+    @objc func phoneHomeScreen(_ sender: Any?) { phoneBar?.home() }
+    @objc func phoneAppSwitcher(_ sender: Any?) { phoneBar?.appSwitcher() }
+    @objc func phoneSpotlight(_ sender: Any?) { phoneBar?.spotlight() }
+    @objc func phoneLock(_ sender: Any?) { phoneBar?.lock() }
+    @objc func phoneScreenshot(_ sender: Any?) { phoneBar?.screenshot() }
+    @objc func phoneKeepOnTop(_ sender: Any?) { if let bar = phoneBar { bar.setKeepOnTop(!bar.keepOnTop) } }
+    @objc func phoneBack(_ sender: Any?) { phoneBar?.backIntoSparehost() }
+    @objc func phoneLarger(_ sender: Any?) { phoneSize(+1) }
+    @objc func phoneSmaller(_ sender: Any?) { phoneSize(-1) }
+    @objc func phoneActualSize(_ sender: Any?) { front?.setPhoneSize(0) }
+    private func phoneSize(_ delta: Int) {
+        guard let front, let phone = front.phoneAlone else { return }
+        front.setPhoneSize(MachineWindowController.phoneSizeStep(phone.name) + delta)
+    }
     @objc func showNextTab(_ sender: Any?) { front?.selectNext(1) }
     @objc func showPreviousTab(_ sender: Any?) { front?.selectNext(-1) }
     @objc func openClosedMachine(_ sender: NSMenuItem) {

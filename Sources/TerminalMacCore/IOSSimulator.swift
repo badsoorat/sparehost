@@ -198,6 +198,16 @@ public enum IOSSimulator {
         let k = min(1, fits.width / w, fits.height / h)
         return TrueSize(size: CGSize(width: (w * k).rounded(), height: (h * k).rounded()), percent: Int((k * 100).rounded()))
     }
+
+    /// iPhone Mirroring's three sizes, measured on a Mac with it (2026-12-18): Smaller 212 × 471, Actual Size 318 × 701,
+    /// Larger 410 × 898 points, one step each way. `step` -1, 0 or 1 from `actual`. Larger is as big as fits `fits`, up to
+    /// Apple's step; nil when that is hardly bigger than Actual Size (on a small screen the true size already fills it).
+    public static func phoneSize(_ actual: CGSize, step: Int, fits: CGSize) -> CGSize? {
+        guard actual.width > 0, actual.height > 0 else { return nil }
+        var k: Double = step < 0 ? 212.0 / 318.0 : step > 0 ? 410.0 / 318.0 : 1
+        if step > 0 { k = min(k, fits.width / actual.width, fits.height / actual.height); if k < 1.05 { return nil } }
+        return CGSize(width: (actual.width * k).rounded(), height: (actual.height * k).rounded())
+    }
 }
 
 extension IOSSimulator {

@@ -16,7 +16,9 @@ touching your own desktop.
 - **iPhones and iPads (1.3.0).** Choose iOS in New Virtual Machine: Apple's iOS Simulator from your own Xcode (free from
   the App Store), in a Sparehost tab, for testing apps and websites (no App Store apps). Sparehost walks you through
   getting Xcode and finishing its setup, then downloads iOS 26 or 27 from Apple in one click. The bar over the screen
-  switches between iPhone and iPad models; drag the tab out and the window becomes the phone at its real size. Nothing of
+  switches between iPhone and iPad models; drag the tab out and the window becomes the phone at its real size, as in
+  iPhone Mirroring (1.3.4): point at it and a frame appears around it with Home Screen and App Switcher; View has
+  Spotlight and three sizes (⌘1, ⌘2, ⌘3, ⌘+, ⌘0, ⌘−). Nothing of
   Apple's ships with Sparehost: Xcode, iOS and the device models come from Apple, on your Mac. The live screen and touch
   use parts of Xcode that Apple doesn't document, as other simulator tools do, so a new Xcode may need a new Sparehost.
 - **Windows 11, too.** Choose Windows 11 in New Virtual Machine, pick your language on Microsoft's own download page (it

@@ -177,6 +177,32 @@ final class SimulatorLink {
         touch(CGPoint(x: 0.5, y: 0.55), .up, edge: 3)
     }
 
+    /// The App Switcher: the same swipe up from the bottom edge, stopped halfway and held, as on an iPhone without a Home
+    /// button.
+    func appSwitcher() async {
+        // Timing tried on iOS 27.3 (2026-12-18): a quicker swipe (0.4 s) went Home; 0.75 s up to 60% and 0.8 s still opens it.
+        let steps = 30
+        for i in 0...steps {
+            let t = Double(i) / Double(steps)
+            touch(CGPoint(x: 0.5, y: 0.995 - 0.395 * t), .move, edge: 3)
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
+        for _ in 0..<16 {   // the pause that tells iOS to open the switcher rather than go Home
+            touch(CGPoint(x: 0.5, y: 0.6), .move, edge: 3)
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        touch(CGPoint(x: 0.5, y: 0.6), .up, edge: 3)
+    }
+
+    /// Spotlight: Command-Space on the device's keyboard, as on an iPhone with a keyboard attached.
+    func spotlight() async {
+        key(0xE3, down: true)
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        key(0x2C, down: true); key(0x2C, down: false)
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        key(0xE3, down: false)
+    }
+
     /// The side (power) button: locks the screen, or wakes it.
     func lock() async {
         guard let arbitrary = p.arbitrary else { return }
@@ -360,9 +386,20 @@ final class IOSScreenView: NSView {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard window?.firstResponder === self, event.type == .keyDown,
               let chars = event.charactersIgnoringModifiers?.lowercased(), !["w", "q", "h", "m", ",", "`", "f"].contains(chars),
+              !Self.phoneKeys(event),
               let usage = IOSSimulator.hid(mac: event.keyCode) else { return super.performKeyEquivalent(with: event) }
         link?.key(usage, down: true); link?.key(usage, down: false)
         return true
+    }
+    /// The phone's own menu keys (View and Virtual Machine): Command-1, 2, 3 (Home Screen, App Switcher, Spotlight), Command-+,
+    /// 0, − (sizes), Command-L (Lock, as in Apple's Simulator), Shift-Command-S (Screenshot), Option-Command-T (Keep on Top).
+    static func phoneKeys(_ event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let c = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if mods == .command || mods == [.command, .shift] { if ["1", "2", "3", "0", "=", "+", "-", "l"].contains(c) { return true } }
+        if mods == [.command, .shift], c == "s" { return true }
+        if mods == [.command, .option], c == "t" || c == "†" { return true }
+        return false
     }
     override func resignFirstResponder() -> Bool {
         for (flag, usage) in [(NSEvent.ModifierFlags.shift, UInt32(0xE1)), (.control, 0xE0), (.option, 0xE2), (.command, 0xE3)] where flags.contains(flag) {
