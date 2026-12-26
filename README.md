@@ -11,7 +11,9 @@ touching your own desktop.
 
 - **As many virtual machines as your disk holds.** Home shows each one as a card with its last screen, its size and
   whether it runs; open one and it runs in a tab. Pick any macOS from 12 Monterey to the newest your Mac runs;
-  Sparehost downloads it from Apple and sizes memory, cores and disk for it; change the memory later in Settings. Apple lets a Mac run two macOS virtual
+  Sparehost downloads it from Apple and sizes memory and cores for it. Choose its
+  storage in Options (64 GB unless you change it) and raise it later in Settings, with everything in it kept (1.4.4); it takes only
+  the space it uses, and it can't be lowered. Change the memory in Settings too. Apple lets a Mac run two macOS virtual
   machines at once: start a third and Sparehost asks which one to shut down, then starts it.
 - **iPhones and iPads (1.3.0).** Choose iOS in New Virtual Machine: Apple's iOS Simulator from your own Xcode (free from
   the App Store), in a Sparehost tab, for testing apps and websites (no App Store apps). Sparehost walks you through
@@ -54,7 +56,7 @@ touching your own desktop.
 ## Install
 
 Needs a Mac with Apple silicon (M1 or later), macOS 14 or later, and room for a macOS download (several GB) and a
-virtual disk that can grow to 64 GB. Windows 11 needs about 32 GB free to set up, Android about 16 GB.
+virtual disk that can grow to 64 GB, or more if you choose. Windows 11 needs about 32 GB free to set up, Android about 16 GB.
 
 1. Download `Sparehost-VERSION.dmg` from [Releases](https://github.com/badsoorat/sparehost/releases/latest).
 2. Drag Sparehost onto Applications and open it.

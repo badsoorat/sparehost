@@ -15,7 +15,7 @@ public struct SettingInfo: Equatable {
         case screen
         /// Its memory in whole GB (1.2.2), read when it starts.
         case memory
-        /// An Android phone's storage in whole GB (1.4.3), read when it starts. It only grows.
+        /// Its storage in whole GB (an Android phone's in 1.4.3, macOS and Windows in 1.4.4), read when it starts. It only grows.
         case storage
         /// Changed while the virtual Mac runs, by the process that runs it (1.1.4.1: Mute microphone; 1.1.5: Share
         /// camera); back to off at every start.
@@ -54,7 +54,7 @@ public enum SettingsCatalog {
     ]
 
     /// What a Windows machine has of them; the others are not there for Windows yet, or are about macOS.
-    public static let onWindows: Set<String> = ["clipboard", "sound", "passwordless", "awake", "memory"]
+    public static let onWindows: Set<String> = ["clipboard", "sound", "passwordless", "awake", "memory", "storage"]
     public static func macOnly(_ name: String) -> String { "\(name) is only for a virtual Mac. A Windows machine has: \(onWindows.sorted().joined(separator: ", "))." }
     /// What an Android phone has of them; an iPhone or iPad has none.
     public static let onAndroid: Set<String> = ["clipboard", "sound", "memory", "storage"]
@@ -64,7 +64,6 @@ public enum SettingsCatalog {
     }
     /// Why this machine doesn't have that setting; nil when it does.
     public static func refusal(_ name: String, _ guest: GuestOS) -> String? {
-        if name == "storage", guest == .macOS || guest == .windows { return "Only an Android phone's storage can be changed. This machine keeps the disk it was made with." }
         switch guest {
         case .macOS: return nil
         case .windows: return onWindows.contains(name) ? nil : macOnly(name)

@@ -95,10 +95,12 @@ enum SettingsApply {
             try store.save(loaded)
             MachineLibrary.shared.reload()
         case .storage:
-            guard let machine, let size = Int(value) else { throw Failure("storage belongs to an Android phone") }
+            guard let machine, let size = Int(value) else { throw Failure("storage belongs to a virtual machine") }
             var loaded = try store.load(machine)
             guard loaded.installed else { throw Failure("“\(machine)” is still being set up. Change its storage when that's done.") }
-            if let why = AndroidFolder(machine: try store.directory(machine)).refusal(storage: size, current: loaded.diskGiB) { throw Failure(why) }
+            let directory = try store.directory(machine)
+            if let why = loaded.isAndroid ? AndroidFolder(machine: directory).refusal(storage: size, current: loaded.diskGiB)
+                : MachineStorage(directory: directory, guest: loaded.guest).refusal(storage: size, current: loaded.diskGiB) { throw Failure(why) }
             loaded.diskGiB = size
             try store.save(loaded)
             MachineLibrary.shared.reload()

@@ -25,7 +25,7 @@ Opening an app: `key cmd+space`, `type "Safari"`, `key return`. Prefer keyboard 
 - Keys: `win`, `win+r`, `win+e`, `ctrl+c`, `alt+f4`, `ctrl+alt+delete`. Opening an app: `key win`, `type "Notepad"`, `key return`.
 - `type` takes what a US keyboard can type; anything else is refused before a key is pressed. After a long text, check it in a screenshot: with Windows at full load a letter can go missing. `scroll` is up and down only.
 - Its screen keeps one size (`sparehost ls`), and screenshots are in its pixels. There is no login screen unless the user sets a password. It never sleeps, and Windows downloads updates but installs them only when someone presses Install in Windows Update.
-- Its Sparehost settings are `clipboard`, `sound`, `passwordless`, `awake` and `memory`. `passwordless` and `awake` change Windows itself while it runs, through Sparehost Companion. A Windows made with 1.2.0 doesn't have it: the first `sparehost set NAME awake on` (or `clipboard on`) adds it (about a minute; it types in Windows' Run box and answers Windows' question with Yes, so don't click or type there meanwhile, and Windows must be at its desktop). `passwordless off` needs a new password, which the user types. `setup`, `view`, `display`, the microphone and the camera are for virtual Macs.
+- Its Sparehost settings are `clipboard`, `sound`, `passwordless`, `awake`, `memory` and `storage`. After a raise, Windows adds the room to drive C itself, a moment after its desktop is up; if Sparehost Companion was never there, Sparehost adds it then (see `awake` below: don't click or type there meanwhile). `passwordless` and `awake` change Windows itself while it runs, through Sparehost Companion. A Windows made with 1.2.0 doesn't have it: the first `sparehost set NAME awake on` (or `clipboard on`) adds it (about a minute; it types in Windows' Run box and answers Windows' question with Yes, so don't click or type there meanwhile, and Windows must be at its desktop). `passwordless off` needs a new password, which the user types. `setup`, `view`, `display`, the microphone and the camera are for virtual Macs.
 - `clipboard on` shares the clipboard with Windows both ways: text, formatted text, pictures, files and folders. It is the user's own clipboard on the Mac, so ask before turning it on, and before pasting what they copied.
 - It doesn't count toward Apple's two running virtual Macs.
 
@@ -104,6 +104,7 @@ sparehost set NAME unlocked on|off        # no password after sleep; only for a 
 sparehost set NAME awake on|off           # no sleep, display stays on, no screen saver
 sparehost set NAME screen sharp|standard  # only while the VM is off
 sparehost set NAME memory 8               # whole GB, macOS or Windows; applies at the VM's next start, so ask the user before restarting it
+sparehost set NAME storage 96             # whole GB, only up, files stay; done at the next start (up to a minute longer), so ask first
 sparehost set toolbar-in-full-screen on|off
 sparehost set ask-before-closing-tab on|off
 sparehost set check-updates on|off

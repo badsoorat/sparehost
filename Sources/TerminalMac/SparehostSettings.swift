@@ -280,8 +280,7 @@ final class MachineSettingsModel: ObservableObject {
     @Published var recommendedMemory = 0
     @Published var isInstalled = true
     @Published var cores = ""
-    @Published var disk = ""
-    /// An Android phone's storage (1.4.3): the sizes it can have; one, when it can't change any more.
+    /// Its storage: the sizes it can have; one, when it can't change (now, or any more).
     @Published var storage = 0
     @Published var storageChoices: [Int] = []
     @Published var storageNote = ""
@@ -318,11 +317,18 @@ final class MachineSettingsModel: ObservableObject {
         memoryChoices = ResourcePlan.memoryChoices(hostMemoryBytes: host, current: memory)
         recommendedMemory = ResourcePlan.recommendedMemory(machine.guest, major: machine.osVersion.flatMap { Int($0.split(separator: ".").first ?? "") }, hostMemoryBytes: host)
         cores = "\(machine.cpu)"
-        disk = "Up to \(machine.diskGiB) GB"
+        storage = machine.diskGiB
+        if !isAndroid, !isIOS, let directory = try? library.store.directory(name) {
+            let own = MachineStorage(directory: directory, guest: machine.guest)
+            storageChoices = own.choices(current: storage)
+            storageNote = own.isPending(machine) ? "Applies the next time it starts." + (isWindows && !WindowsCompanionSetup.isIn(directory) ? " Sparehost then adds its Companion in Windows: leave the keyboard and mouse alone there for a minute." : "")
+                : FileManager.default.fileExists(atPath: own.waiting.path) ? "Windows adds it to its drive C once it's at its desktop."
+                : storageChoices.count > 1 ? "The most it can fill. It can be raised, not lowered."
+                : own.layoutProblem ?? "The most it can fill. This Mac has too little free space to raise it."
+        }
         if isAndroid {
             memoryChoices = AndroidEmulator.memoryChoices(hostBytes: host, current: memory)
             recommendedMemory = AndroidEmulator.memory(hostBytes: host)
-            storage = machine.diskGiB
             if let directory = try? library.store.directory(name) {
                 let folder = AndroidFolder(machine: directory)
                 storageChoices = folder.storageChoices(current: storage)
@@ -650,19 +656,16 @@ struct MachinePane: View {
                 if !model.memoryNote.isEmpty { Text(model.memoryNote) }
             }
             .disabled(!model.isInstalled)
-            if model.isAndroid {
-                Picker(selection: Binding(get: { model.storage }, set: { model.setStorage($0) })) {
-                    ForEach(model.storageChoices, id: \.self) { Text("\($0) GB").tag($0) }
-                } label: {
-                    Text("Storage")
-                    if !model.storageNote.isEmpty { Text(model.storageNote) }
-                }
-                .disabled(!model.isInstalled || model.storageChoices.count < 2)
+            Picker(selection: Binding(get: { model.storage }, set: { model.setStorage($0) })) {
+                ForEach(model.storageChoices, id: \.self) { Text("\($0) GB").tag($0) }
+            } label: {
+                Text("Storage")
+                if !model.storageNote.isEmpty { Text(model.storageNote) }
             }
+            .disabled(!model.isInstalled || model.storageChoices.count < 2)
             LabeledContent("Cores", value: model.cores)
-            if !model.isAndroid { LabeledContent("Disk", value: model.disk) }
         } footer: {
-            Text("Sparehost chose the cores\(model.isAndroid ? "" : " and disk") for \(model.version ?? "its macOS") when it was made.").foregroundStyle(.secondary)
+            Text("Sparehost chose the cores for \(model.version ?? "its macOS") when it was made.").foregroundStyle(.secondary)
         }
     }
 

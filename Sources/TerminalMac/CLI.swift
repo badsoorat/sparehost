@@ -100,6 +100,9 @@ final class CLI {
             // A host mailbox responds only after VZ has booted successfully.
             _ = try Mailbox(directory.appendingPathComponent("host-control"), create: true)
             do {
+                // Raising its storage comes first, and can take a minute.
+                let storage = MachineStorage(directory: directory, guest: machine.guest)
+                while [.macOS, .windows].contains(machine.guest), process.isRunning, storage.isPending((try? store.load(name)) ?? machine) { try await Task.sleep(nanoseconds: 250_000_000) }
                 let reply = try await host(name, action: "status", timeout: 30)
                 if show { _ = try? await host(name, action: "show") }
                 if !quietStartup { try printJSON(reply.values) }
@@ -323,8 +326,8 @@ final class CLI {
                                 A Windows machine has clipboard, sound, passwordless and awake
                                 An Android phone has clipboard (text) and sound
     set NAME memory GB          A desktop's or an Android phone's memory, such as 8; applies the next time it starts
-    set NAME storage GB         An Android phone's storage, such as 24: once after it was made, and only up; its
-                                files stay. Applies the next time it starts
+    set NAME storage GB         A machine's storage, such as 96: only up, and its files stay. Applies the next time
+                                it starts. An Android phone's can go up once
     set SETTING on|off          Sparehost's: toolbar-in-full-screen, ask-before-closing-tab,
                                 check-updates, install-updates
     updates [--check]           Version and update settings; --check checks now (app open)

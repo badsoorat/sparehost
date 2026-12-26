@@ -369,6 +369,10 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
                 stoppedModel.button = "Stop"
                 stoppedModel.action = { MachineLibrary.shared.cancelInstall(name, remove: false) }
             }
+        case .starting where library.raising.contains(name):
+            stoppedModel.detail = "Raising its storage first. It takes up to a minute."
+            stoppedModel.button = "Stop"
+            stoppedModel.action = { Task { @MainActor in try? await MachineLibrary.shared.requestStop(name) } }
         case .elsewhere:
             stoppedModel.detail = "Running in another Sparehost window, opened from the command line."
             stoppedModel.button = "Show"

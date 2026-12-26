@@ -142,6 +142,7 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
                 library.startWaiting()   // a start that failed frees its place again
             }
             do { try await library.start(name) }
+            catch is CancellationError { return }   // shut down before it started
             catch { present(error, starting: name); return }
             guard let directory = try? library.store.directory(name) else { return }
             // agents see and use the virtual Mac through Sparehost itself (GuestDrive), so the helper's two

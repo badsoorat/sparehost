@@ -67,6 +67,7 @@ final class WindowsRuntime: RunningMachine {
     private(set) var clipboard: ClipboardSync?
     private var clipboardLine: WindowsClipboardLine?
     private var updating: Task<[String: String], Error>?
+    private var takingStorage = false
     private var lock: Int32
     private var loop: Task<Void, Never>?
     private var input: Task<Void, Never>?
@@ -110,8 +111,11 @@ final class WindowsRuntime: RunningMachine {
                     FileManager.default.createFile(atPath: WindowsCompanionSetup.mark(directory).path, contents: nil, attributes: [.posixPermissions: 0o600])
                     NotificationCenter.default.post(name: MachineLibrary.changed, object: name)   // Settings shows its switches
                     // One from before an update of Sparehost: replaced at once, as a virtual Mac's Companion does by itself.
-                    guard let self, Int(state["build"] ?? "") ?? 0 < WindowsCompanionLine.build else { return }
-                    do { _ = try await self.updateCompanion() } catch { self.log("companion: not updated: \(error.localizedDescription)") }
+                    guard let self else { return }
+                    if Int(state["build"] ?? "") ?? 0 < WindowsCompanionLine.build {
+                        do { _ = try await self.updateCompanion() } catch { return self.log("companion: not updated: \(error.localizedDescription)") }
+                    }
+                    await self.takeStorage()
                 }
             }
             engine.onClipboard = { [weak self] open in if !open { Task { @MainActor in self?.clipboard?.dropLine() } } }
@@ -134,6 +138,14 @@ final class WindowsRuntime: RunningMachine {
         _ = view   // takes the pictures from the first one, shown or not
         log("VM '\(machine.name)' is running (Windows, QEMU PID \(engine.pid)).")
         startClipboard()
+        // Raised storage needs the Companion inside; one that was never there comes in now, once Windows is at its desktop.
+        if FileManager.default.fileExists(atPath: storage.waiting.path), !WindowsCompanionSetup.isIn(directory) {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                guard let self, state == "running", !stopping else { return }
+                do { _ = try await companion(["verb": "add"]) } catch { log("storage: Windows takes it at a later start: \(error.localizedDescription)") }
+            }
+        }
         loop = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled {
                 do { 
@@ -228,6 +240,21 @@ final class WindowsRuntime: RunningMachine {
             return values
         case let verb: throw Failure("Unknown companion action: \(verb)")
         }
+    }
+
+    private var storage: MachineStorage { MachineStorage(directory: directory, guest: .windows) }
+    /// After its disk was raised: Windows adds the new room to its drive C, while it runs. Tried at every start until it's done.
+    private func takeStorage() async {
+        guard !takingStorage, let text = try? String(contentsOf: storage.waiting, encoding: .utf8), let size = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
+        takingStorage = true
+        defer { takingStorage = false }
+        do {
+            let values = try await line.ask("storage", timeout: 120)
+            // Its drive C is the disk without Windows' two small start-up parts.
+            guard let bytes = Int64(values["drive"] ?? ""), bytes > Int64(size - 1) << 30 else { throw Failure("Windows' drive C didn't grow. \(values["steps"] ?? "")") }
+            try? FileManager.default.removeItem(at: storage.waiting)
+            log("storage: Windows' drive C has \(bytes >> 30) GB")
+        } catch { log("storage: Windows hasn't taken it yet: \(error.localizedDescription)") }
     }
 
     /// Sends the newest Companion over the line and waits for it to answer. Asked twice, it is still one update.

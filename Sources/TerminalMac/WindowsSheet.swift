@@ -246,9 +246,9 @@ extension NewMachineModel {
     }
 
     func createWindows(title: String, name id: String, plan: ResourcePlan) {
-        var arguments = ["--display-name", title, "--memory", String(plan.memoryGiB), "--cpus", String(plan.cores), "--fit"]
+        var arguments = ["--display-name", title, "--memory", String(plan.memoryGiB), "--cpus", String(plan.cores), "--disk", String(storageSize), "--fit"]
         if !setUpForMe { arguments.append("--manual") }
-        let placeholder = Machine(name: id, cpu: plan.cores, memoryGiB: plan.memoryGiB, diskGiB: plan.diskGiB, width: 1440, height: 900, installed: false,
+        let placeholder = Machine(name: id, cpu: plan.cores, memoryGiB: plan.memoryGiB, diskGiB: storageSize, width: 1440, height: 900, installed: false,
                                   scale: 1, displayName: title, osVersion: "11", os: .windows)
         if let file = windowsSource.file {
             onCreate(InstallJob(name: id, title: title, arguments: arguments + ["--iso", file.path], placeholder: placeholder))

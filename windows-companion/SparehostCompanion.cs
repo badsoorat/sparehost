@@ -34,7 +34,7 @@ using Microsoft.Win32.SafeHandles;
 
 public class SparehostCompanion : ServiceBase {
     /// Raise it with every change here: Sparehost replaces an older one over the line.
-    const int Build = 2;
+    const int Build = 3;
     const string Port = @"\\.\Global\com.sparehost.0";
     const string Keep = @"SOFTWARE\Sparehost";
     const string Winlogon = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon";
@@ -103,6 +103,7 @@ public class SparehostCompanion : ServiceBase {
                 case "awake":
                     if (Word(ask, "on") == "true") AwakeOn(steps); else AwakeOff(steps);
                     break;
+                case "storage": Storage(answer, steps); break;
                 case "update": Update(Word(ask, "source")); break;
                 default: throw new Problem("This Sparehost Companion doesn't know that.");
             }
@@ -322,6 +323,27 @@ public class SparehostCompanion : ServiceBase {
     static string After(uint seconds) { return seconds == 0 ? "never" : "after " + (seconds + 59) / 60 + " minutes"; }
 
     static void AskAfterSleep(bool ask) { try { Write(NoGroup, AskOnWake, ask ? 1u : 0u); } catch (Problem) { } }
+
+    // MARK: More storage
+
+    /// The disk got longer while Windows was off: drive C takes the empty room behind it (Windows' own diskpart does it).
+    static void Storage(Dictionary<string, object> answer, List<string> steps) {
+        string windows = Path.GetPathRoot(Environment.SystemDirectory);
+        var drive = new DriveInfo(windows);
+        long before = drive.TotalSize;
+        string script = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "storage.txt");
+        File.WriteAllText(script, "rescan\r\nselect volume " + windows.Substring(0, 1) + "\r\nextend\r\n", Encoding.ASCII);
+        try {
+            var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "diskpart.exe"), "/s \"" + script + "\"");
+            start.UseShellExecute = false; start.CreateNoWindow = true; start.RedirectStandardOutput = true;
+            using (var run = Process.Start(start)) {
+                string said = run.StandardOutput.ReadToEnd();
+                run.WaitForExit();
+                if (new DriveInfo(windows).TotalSize == before) steps.Add(said.Trim());
+            }
+        } finally { File.Delete(script); }
+        answer["drive"] = new DriveInfo(windows).TotalSize.ToString();
+    }
 
     // MARK: A newer one
 

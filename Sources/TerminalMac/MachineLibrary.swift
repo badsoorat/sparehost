@@ -117,7 +117,7 @@ final class MachineLibrary {
         for job in installs.values where !found.contains(where: { $0.name == job.name }) { found.append(job.placeholder) }
         for job in waitingJobs where !found.contains(where: { $0.name == job.name }) { found.append(job.placeholder) }
         found.sort { ($0.name == "default" ? 0 : 1, $0.name) < ($1.name == "default" ? 0 : 1, $1.name) }
-        let lockedElsewhere = Set(found.filter { running($0.name) == nil && ($0.installed || $0.guest == .macOS) && isLockedElsewhere($0.name) }.map(\.name))
+        let lockedElsewhere = Set(found.filter { running($0.name) == nil && !raising.contains($0.name) && ($0.installed || $0.guest == .macOS) && isLockedElsewhere($0.name) }.map(\.name))
         let changed = found.map(\.name) != machines.map(\.name) || lockedElsewhere != elsewhere
             || zip(found, machines).contains { $0.displayName != $1.displayName || $0.installed != $1.installed || $0.osVersion != $1.osVersion }
         let freedElsewhere = !elsewhere.subtracting(lockedElsewhere).isEmpty
@@ -134,6 +134,7 @@ final class MachineLibrary {
     func state(_ name: String) -> State {
         if let running = running(name) { return running.libraryState }
         if elsewhere.contains(name) { return .elsewhere }
+        if raising.contains(name) { return .starting }
         if installs[name] != nil { return .installing }
         return machine(name)?.installed == false ? .notInstalled : .stopped
     }
@@ -258,8 +259,32 @@ final class MachineLibrary {
 
     // MARK: Start and stop
 
+    /// Machines whose disk is being made longer, just before they start (MachineStorage).
+    private(set) var raising: Set<String> = []
+    /// Asked to shut down meanwhile: they don't start after it.
+    private var calledOff: Set<String> = []
+
+    /// The machine as it starts: with its disk raised first, when Settings asked for more storage.
+    private func raised(_ machine: Machine, _ directory: URL) async throws -> Machine {
+        let storage = MachineStorage(directory: directory, guest: machine.guest)
+        guard storage.isPending(machine) else { return machine }
+        let log = VMLog.writer(for: directory, inApp: isApp)
+        raising.insert(machine.name); reload(); post(machine.name)
+        defer { raising.remove(machine.name); calledOff.remove(machine.name); post(machine.name) }
+        do { try await storage.raise(machine, log: log) }
+        catch let error as MachineStorage.NotRaised {
+            var kept = try store.load(machine.name)
+            kept.diskGiB = error.own
+            try store.save(kept)
+            reload()
+            throw error
+        }
+        if calledOff.remove(machine.name) != nil { throw CancellationError() }
+        return machine
+    }
+
     func start(_ name: String) async throws {
-        guard running(name) == nil else { return }
+        guard running(name) == nil, !raising.contains(name) else { return }
         let kind = (machine(name) ?? (try? store.load(name)))?.guest
         if kind == .windows { return try await startWindows(name) }
         if kind == .ios { return try await startIOS(name) }
@@ -275,7 +300,7 @@ final class MachineLibrary {
         let machine = try store.load(name)
         guard machine.installed else { throw Failure("“\(title(name))” isn't set up yet.") }
         let directory = try store.directory(name)
-        let runtime = try MachineRuntime(machine: machine, directory: directory, tools: tools,
+        let runtime = try await MachineRuntime(machine: raised(machine, directory), directory: directory, tools: tools,
                                          log: VMLog.writer(for: directory, inApp: isApp))
         runtime.onStop = { [weak self] runtime, error in self?.didStop(runtime, error) }
         runtime.onShow = { [weak self] in self?.show(name) }
@@ -304,7 +329,7 @@ final class MachineLibrary {
         let machine = try store.load(name)
         guard machine.installed else { throw Failure("“\(title(name))” isn't set up yet.") }
         let directory = try store.directory(name)
-        let runtime = try WindowsRuntime(machine: machine, directory: directory, log: VMLog.writer(for: directory, inApp: isApp))
+        let runtime = try await WindowsRuntime(machine: raised(machine, directory), directory: directory, log: VMLog.writer(for: directory, inApp: isApp))
         runtime.onStop = { [weak self] runtime, error in self?.didStop(runtime, error) }
         runtime.onShow = { [weak self] in self?.show(name) }
         runtime.onSlowStop = { MachineWindowController.containing(name)?.askAboutSlowStop(name) }
@@ -400,6 +425,7 @@ final class MachineLibrary {
 
     /// Asks the guest to shut down. A virtual Mac running in another Sparehost process is asked through its mailbox.
     func requestStop(_ name: String) async throws {
+        if raising.contains(name) { calledOff.insert(name); return }
         if let runtime = running(name) {
             captureThumbnail(name)   // the screen as it was, for its card
             try runtime.requestStop()

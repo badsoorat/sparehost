@@ -131,8 +131,8 @@ final class AndroidEmulatorTests: XCTestCase {
         XCTAssertEqual(AndroidEmulator.ownDiskGiB("a=b\ndisk.dataPartition.size = 16G\n"), 16)
         XCTAssertNil(AndroidEmulator.ownDiskGiB("a=b"))
         XCTAssertEqual(try SettingsCatalog.parseSet(["vm4", "storage", "24GB"]).value, "24")
-        for guest in [GuestOS.macOS, .windows, .ios] { XCTAssertNotNil(SettingsCatalog.refusal("storage", guest)) }
-        XCTAssertNil(SettingsCatalog.refusal("storage", .android))
+        XCTAssertNotNil(SettingsCatalog.refusal("storage", .ios))
+        for guest in [GuestOS.macOS, .windows, .android] { XCTAssertNil(SettingsCatalog.refusal("storage", guest)) }
     }
 
     func testAndroidsOwnWordsForAnAddedDisk() {

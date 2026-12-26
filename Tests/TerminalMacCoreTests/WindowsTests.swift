@@ -230,8 +230,8 @@ final class WindowsTests: XCTestCase {
     }
 
     func testAWindowsMachinesSettings() {
-        XCTAssertEqual(SettingsCatalog.machine(.windows).map(\.name), ["clipboard", "sound", "passwordless", "awake", "memory"])
-        XCTAssertTrue(SettingsCatalog.macOnly("unlocked").hasSuffix("A Windows machine has: awake, clipboard, memory, passwordless, sound."))
+        XCTAssertEqual(SettingsCatalog.machine(.windows).map(\.name), ["clipboard", "sound", "passwordless", "awake", "memory", "storage"])
+        XCTAssertTrue(SettingsCatalog.macOnly("unlocked").hasSuffix("A Windows machine has: awake, clipboard, memory, passwordless, sound, storage."))
     }
 
     // MARK: Sync clipboard

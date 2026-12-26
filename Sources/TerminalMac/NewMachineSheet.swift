@@ -141,6 +141,8 @@ final class NewMachineModel: ObservableObject {
         }
     }
     /// Keep the downloaded installer after setup, or let Sparehost delete it (the default).
+    /// The storage chosen for a new macOS or Windows machine; nil: the usual 64 GB.
+    @Published var storage: Int?
     @Published var keepInstaller = false
     /// 1.0.3: once macOS is installed, Sparehost answers Apple's setup screens itself (`sparehost setup`).
     @Published var setUpForMe = SparehostPrefs.bool(vm: nil, "newSetUpForMe", default: true) {
@@ -298,6 +300,10 @@ final class NewMachineModel: ObservableObject {
         }
     }
 
+    /// The sizes a new macOS or Windows machine can have once its installer has downloaded.
+    var storageChoices: [Int] { DiskGrowth.newSizes(system, freeBytes: (plan?.freeDiskBytes ?? 0) - (plan?.downloadBytes ?? 0)) }
+    var storageSize: Int { storage.flatMap { storageChoices.contains($0) ? $0 : nil } ?? ResourcePlan.virtualDiskGiB }
+
     var plan: ResourcePlan? {
         if system == .windows {
             return .windows(hostMemoryBytes: ProcessInfo.processInfo.physicalMemory, hostCores: ProcessInfo.processInfo.activeProcessorCount,
@@ -343,7 +349,7 @@ final class NewMachineModel: ObservableObject {
         guard let plan else { return }
         if system == .windows { createWindows(title: title, name: id, plan: plan); return }
         guard let selected else { return }
-        var arguments = ["--display-name", title, "--memory", String(plan.memoryGiB), "--cpus", String(plan.cores), "--fit"]
+        var arguments = ["--display-name", title, "--memory", String(plan.memoryGiB), "--cpus", String(plan.cores), "--disk", String(storageSize), "--fit"]
         if let file = selected.file { arguments += ["--ipsw", file.path] }
         else {
             if let url = selected.url {
@@ -352,7 +358,7 @@ final class NewMachineModel: ObservableObject {
             }
             if keepInstaller { arguments.append("--keep-installer") }
         }
-        let placeholder = Machine(name: id, cpu: plan.cores, memoryGiB: plan.memoryGiB, diskGiB: plan.diskGiB, installed: false,
+        let placeholder = Machine(name: id, cpu: plan.cores, memoryGiB: plan.memoryGiB, diskGiB: storageSize, installed: false,
                                   scale: 2, displayName: title, osVersion: selected.version, osBuild: selected.build)
         SparehostPrefs.set(setUpForMe, vm: id, "setUpForMe")
         onCreate(InstallJob(name: id, title: title, arguments: arguments, placeholder: placeholder))
@@ -418,7 +424,12 @@ struct NewMachineView: View {
                         DisclosureGroup("Options", isExpanded: $options) {
                             LabeledContent("Memory", value: "\(plan.memoryGiB) GB")
                             LabeledContent("Cores", value: "\(plan.cores)")
-                            LabeledContent("Disk", value: "Up to \(plan.diskGiB) GB")
+                            Picker(selection: Binding(get: { model.storageSize }, set: { model.storage = $0 })) {
+                                ForEach(model.storageChoices, id: \.self) { Text("\($0) GB").tag($0) }
+                            } label: {
+                                Text("Storage")
+                                Text("Takes only what it uses. You can raise it later, not lower it.")
+                            }
                             // A file picked with "Choose Restore File…" is the user's own and is never deleted.
                             if windows ? model.windowsSource == .microsoft : model.selected.map({ $0.file == nil }) == true {
                                 Toggle(isOn: $model.keepInstaller) {
