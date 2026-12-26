@@ -100,7 +100,7 @@ final class AndroidEmulatorTests: XCTestCase {
         XCTAssertEqual(m.title, "Android tablet")
         let back = try JSONDecoder().decode(Machine.self, from: JSONEncoder().encode(m))
         XCTAssertTrue(back.isAndroid && back.isPhone && !back.isIOS)
-        XCTAssertEqual(SettingsCatalog.machine(.android).map(\.name).sorted(), ["clipboard", "memory", "sound"])
+        XCTAssertEqual(SettingsCatalog.machine(.android).map(\.name).sorted(), ["clipboard", "memory", "sound", "storage"])
         XCTAssertTrue(SettingsCatalog.machine(.ios).isEmpty)
         XCTAssertNil(SettingsCatalog.refusal("clipboard", .android))
         XCTAssertNotNil(SettingsCatalog.refusal("passwordless", .android))
@@ -117,6 +117,34 @@ final class AndroidEmulatorTests: XCTestCase {
         XCTAssertEqual(p.status, "Step 2 of 2: installing Android 14…")
         XCTAssertTrue(p.read("Android is ready: Pixel 8 on Android 14 in “x”."))
         XCTAssertEqual(p.percent, 100)
+    }
+
+    // MARK: Storage
+
+    func testStorageSizes() throws {
+        XCTAssertEqual(AndroidEmulator.newSizes(freeBytes: 19_900_000_000), [6, 8, 12])
+        XCTAssertEqual(AndroidEmulator.newSizes(freeBytes: 9_000_000_000), [])
+        XCTAssertEqual(AndroidEmulator.diskGiB(freeBytes: 900_000_000_000), 32, "more only when it is asked for")
+        XCTAssertEqual(AndroidEmulator.raisedSizes(own: 16, current: 16, freeBytes: 17_000_000_000), [16, 24])
+        XCTAssertEqual(AndroidEmulator.raisedSizes(own: 16, current: 32, freeBytes: 5_000_000_000), [16, 32])
+        XCTAssertEqual(AndroidEmulator.raisedSizes(own: 16, current: 16, freeBytes: 1_000_000_000), [16], "never less than it has")
+        XCTAssertEqual(AndroidEmulator.ownDiskGiB("a=b\ndisk.dataPartition.size = 16G\n"), 16)
+        XCTAssertNil(AndroidEmulator.ownDiskGiB("a=b"))
+        XCTAssertEqual(try SettingsCatalog.parseSet(["vm4", "storage", "24GB"]).value, "24")
+        for guest in [GuestOS.macOS, .windows, .ios] { XCTAssertNotNil(SettingsCatalog.refusal("storage", guest)) }
+        XCTAssertNil(SettingsCatalog.refusal("storage", .android))
+    }
+
+    func testAndroidsOwnWordsForAnAddedDisk() {
+        let id = "fa78c2a6-083a-4471-afb2-8c4b6ef0a449"
+        XCTAssertEqual(AndroidEmulator.joinedVolume("private:253,82 mounted \(id)\nprivate mounted null\n"), id)
+        XCTAssertNil(AndroidEmulator.joinedVolume("private mounted null"))
+        XCTAssertNil(AndroidEmulator.joinedVolume("private:253,82 unmounted \(id)"))
+        XCTAssertNil(AndroidEmulator.joinedVolume("private:253,82 mounted null"))
+        XCTAssertTrue(AndroidEmulator.hasAddedVolume("private:253,82 checking null\nprivate mounted null"), "never joined, and so erased, twice")
+        XCTAssertFalse(AndroidEmulator.hasAddedVolume("private mounted null\nemulated;0 mounted null"))
+        XCTAssertEqual(AndroidEmulator.addedDisk("disk:253,80\r\n"), "disk:253,80")
+        XCTAssertNil(AndroidEmulator.addedDisk(""))
     }
 
     // MARK: Clipboard

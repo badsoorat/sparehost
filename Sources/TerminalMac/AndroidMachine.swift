@@ -147,6 +147,11 @@ final class AndroidRuntime: PhoneRuntime {
         var changes = ["hw.ramSize": String(machine.memoryGiB * 1024), "hw.cpu.ncore": String(machine.cpu)]
         if FileManager.default.fileExists(atPath: folder.avd.appendingPathComponent("userdata-qemu.img").path) {
             screen.status = "Starting \(device.name)…"
+            // More storage was chosen since its last start.
+            if !folder.hasAdded, let own = folder.ownDiskGiB, machine.diskGiB > own {
+                if AndroidEmulator.fitsRaised(machine.diskGiB, own: own, freeBytes: DiskSpace.empty(at: directory)) { try await folder.addStorage(machine.diskGiB - own) }
+                else { log("Android: this Mac has too little free space for \(machine.diskGiB) GB of storage now. The phone starts with the \(own) GB it has.") }
+            }
         } else {
             screen.status = "Setting up \(machine.versionTitle ?? "Android") on \(device.name). The first start takes about a minute."
             // Its storage is made now: smaller if the Mac's disk filled up since the phone was made.
@@ -156,8 +161,8 @@ final class AndroidRuntime: PhoneRuntime {
             if fits < machine.diskGiB {
                 machine.diskGiB = fits
                 try MachineLibrary.shared.store.save(machine)
-                changes["disk.dataPartition.size"] = "\(fits)G"
             }
+            changes["disk.dataPartition.size"] = "\(machine.diskGiB)G"
         }
         await endLeftover(folder)
         guard let port = AndroidEmulator.port(kept: folder.port, others: AndroidFolder.otherPorts(MachineLibrary.shared.store, but: name),
@@ -193,6 +198,8 @@ final class AndroidRuntime: PhoneRuntime {
         phoneClipboard = AndroidClipboard(port: control, token: AndroidSDK.controlToken(port: control), log: log)
         if SparehostPrefs.bool(vm: name, "syncClipboard", default: false) { clipboard?.setOn(true) }
         NotificationCenter.default.post(name: MachineLibrary.changed, object: name)
+        let serial = serial, log = log
+        Task { @MainActor in await folder.joinStorage(serial, log: log) }
     }
 
     private func launch(_ folder: AndroidFolder) throws {
@@ -201,7 +208,7 @@ final class AndroidRuntime: PhoneRuntime {
         var arguments = ["-avd", AndroidEmulator.avd, "-ports", "\(port),\(port + 1)", "-no-window", "-no-snapshot", "-gpu", "host",
                          "-grpc", String(control), "-grpc-use-token", "-no-metrics", "-no-location-ui", "-crash-report-mode", "never"]
         if !SparehostPrefs.bool(vm: name, "sound", default: true) { arguments.append("-no-audio") }
-        p.arguments = arguments
+        p.arguments = arguments + folder.addedArguments
         var env = AndroidSDK.environment()
         env["ANDROID_AVD_HOME"] = folder.home.path
         p.environment = env

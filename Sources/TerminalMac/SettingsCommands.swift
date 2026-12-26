@@ -28,6 +28,9 @@ enum SettingsApply {
         case .memory:
             guard let machine, let loaded = try? store.load(machine) else { return nil }
             return "\(loaded.memoryGiB) GB"
+        case .storage:
+            guard let machine, let loaded = try? store.load(machine) else { return nil }
+            return "\(loaded.diskGiB) GB"
         case .guest:
             return nil
         case .live:
@@ -89,6 +92,14 @@ enum SettingsApply {
             var loaded = try store.load(machine)
             guard loaded.installed else { throw Failure("“\(machine)” is still being set up. Change its memory when that's done.") }
             loaded.memoryGiB = size
+            try store.save(loaded)
+            MachineLibrary.shared.reload()
+        case .storage:
+            guard let machine, let size = Int(value) else { throw Failure("storage belongs to an Android phone") }
+            var loaded = try store.load(machine)
+            guard loaded.installed else { throw Failure("“\(machine)” is still being set up. Change its storage when that's done.") }
+            if let why = AndroidFolder(machine: try store.directory(machine)).refusal(storage: size, current: loaded.diskGiB) { throw Failure(why) }
+            loaded.diskGiB = size
             try store.save(loaded)
             MachineLibrary.shared.reload()
         case .guest:
@@ -200,7 +211,7 @@ extension CLI {
         }
         var out = ["setting": setting.name, "value": SettingsApply.current(setting, machine: machine, store: store) ?? value]
         if let machine { out["name"] = machine }
-        if setting.kind == .screen || setting.kind == .memory { out["note"] = "Applies the next time it starts." }
+        if [.screen, .memory, .storage].contains(setting.kind) { out["note"] = "Applies the next time it starts." }
         if setting.kind == .memory, let caution = Int(value).flatMap({ ResourcePlan.memoryCaution($0, hostMemoryBytes: ProcessInfo.processInfo.physicalMemory) }) {
             out["note"]! += " " + caution
         }

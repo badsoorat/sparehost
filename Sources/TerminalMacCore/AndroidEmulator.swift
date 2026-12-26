@@ -173,7 +173,37 @@ public enum AndroidEmulator {
     /// Google's emulator wants 1.2 times the whole of it free before the first start (37.3.10, 2026-12-26). Nil: not even the
     /// smallest fits.
     public static func diskGiB(freeBytes: Int64) -> Int? {
-        [32, 24, 16, 12, 8, 6].first { Double($0) * 1.2 * 1_073_741_824 + 2_000_000_000 < Double(freeBytes) }
+        newSizes(freeBytes: freeBytes).last { $0 <= 32 }
+    }
+    /// The smallest storage a phone gets: Android 14 with Google Play starts and works in it (2026-12-26).
+    public static let minimumDiskGiB = 6
+    public static let diskSizes = [6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 256]
+    public static func fitsNew(_ size: Int, freeBytes: Int64) -> Bool { Double(size) * 1.2 * 1_073_741_824 + 2_000_000_000 < Double(freeBytes) }
+    /// What a new phone can be made with.
+    public static func newSizes(freeBytes: Int64) -> [Int] { diskSizes.filter { fitsNew($0, freeBytes: freeBytes) } }
+    /// More storage for a phone that has started (1.4.3): what is added has to fit on this Mac, with 2 GB to spare.
+    public static func fitsRaised(_ size: Int, own: Int, freeBytes: Int64) -> Bool { Double(size - own) * 1_073_741_824 + 2_000_000_000 < Double(freeBytes) }
+    public static func raisedSizes(own: Int, current: Int, freeBytes: Int64) -> [Int] {
+        Set([own, current] + diskSizes.filter { $0 > own && fitsRaised($0, own: own, freeBytes: freeBytes) }).sorted()
+    }
+    /// The size of Android's own disk, from `config.ini`.
+    public static func ownDiskGiB(_ config: String) -> Int? {
+        values(config)["disk.dataPartition.size"].flatMap { $0.uppercased().hasSuffix("G") ? Int($0.dropLast()) : nil }
+    }
+    /// Android's name for a disk joined to its internal storage, from `sm list-volumes private`: "private:253,82 mounted <id>".
+    /// Its own storage is the line "private mounted null".
+    public static func joinedVolume(_ list: String) -> String? {
+        for line in list.split(whereSeparator: \.isNewline) {
+            let words = line.split(separator: " ").map(String.init)
+            if words.count == 3, words[0].hasPrefix("private:"), words[1] == "mounted", UUID(uuidString: words[2]) != nil { return words[2] }
+        }
+        return nil
+    }
+    /// Whether Android has a joined disk at all, ready or not.
+    public static func hasAddedVolume(_ list: String) -> Bool { list.contains("private:") }
+    /// The added disk, from `sm list-disks`: "disk:253,80".
+    public static func addedDisk(_ list: String) -> String? {
+        list.split(whereSeparator: \.isWhitespace).map(String.init).first { $0.range(of: #"^disk:\d+,\d+$"#, options: .regularExpression) != nil }
     }
     /// Free space to have before making one: the download, what it unpacks to (about twice that), and the smallest phone.
     public static func needs(download: Int64) -> Int64 { download * 3 + 10_000_000_000 }

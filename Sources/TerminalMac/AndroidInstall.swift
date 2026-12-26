@@ -24,7 +24,7 @@ extension CLI {
         } ?? AndroidEmulator.devices[0]
         let host = ProcessInfo.processInfo
         let memory = try args.integer("memory", default: AndroidEmulator.memory(hostBytes: host.physicalMemory), range: AndroidEmulator.memoryRange(hostBytes: host.physicalMemory))
-        let askedDisk = try args.options["disk"].map { _ in try args.integer("disk", default: 32, range: 6...256) }
+        let askedDisk = try args.options["disk"].map { _ in try args.integer("disk", default: 32, range: AndroidEmulator.minimumDiskGiB...256) }
         let directory = try store.directory(name)
         try FileManager.default.createDirectory(at: store.root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let setupLock = try FileLock(store.root.appendingPathComponent("setup-\(name).lock"))

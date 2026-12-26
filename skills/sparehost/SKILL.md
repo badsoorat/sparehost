@@ -43,7 +43,8 @@ The disc is Microsoft's, for Arm64, from their Windows 11 Arm64 download page; t
 - `click` taps, `drag` swipes, `scroll` drags the page. Keys: `home`, `back`, `recents`, `lock`, `return`, `delete`. Screenshots are in the phone's own pixels.
 - `type` goes into the field with the cursor: tap it first. Letters outside a US keyboard, and texts over 1000 letters, go through the phone's clipboard.
 - It has no lock screen and its screen stays on. It keeps its apps and sign-ins when it stops.
-- Its settings are `clipboard`, `sound` and `memory`; the last two apply at its next start.
+- Its settings are `clipboard`, `sound`, `memory` and `storage`; the last three apply at its next start.
+- `sparehost set NAME storage 24` gives it more storage and keeps its files. It works once per phone and can't be undone after the next start, so ask first. Storage never goes down.
 - `clipboard on` shares copied text and links with the phone both ways, not pictures or files. It is the user's own clipboard on the Mac, so ask before turning it on, and before pasting what they copied.
 - It doesn't count toward Apple's two running virtual Macs.
 

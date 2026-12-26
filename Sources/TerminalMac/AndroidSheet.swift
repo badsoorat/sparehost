@@ -10,6 +10,8 @@ final class AndroidNewModel: ObservableObject {
     @Published var versions: [AndroidEmulator.Version] = []
     @Published var version: String?
     @Published var deviceID = AndroidEmulator.devices[0].id
+    /// The storage chosen; nil: the most that fits, up to 32 GB.
+    @Published var storage: Int?
     @Published var loading = false
     @Published var problem: String?
     /// Google's terms still to agree to, and their text; empty once agreed.
@@ -52,6 +54,12 @@ final class AndroidNewModel: ObservableObject {
     var downloadBytes: Int64 { selected.map { AndroidSDK.missing($0, catalog).reduce(Int64(0)) { $0 + $1.file.bytes } } ?? 0 }
     var needBytes: Int64 { AndroidEmulator.needs(download: downloadBytes) }
     var canCreate: Bool { ready && selected != nil && needBytes < free }
+    /// The sizes that fit once Android has downloaded.
+    var storageChoices: [Int] { AndroidEmulator.newSizes(freeBytes: free - downloadBytes * 3) }
+    var storageSize: Int {
+        let choices = storageChoices
+        return storage.flatMap { choices.contains($0) ? $0 : nil } ?? choices.last { $0 <= 32 } ?? AndroidEmulator.minimumDiskGiB
+    }
     /// What is empty right now: the emulator goes by this, not by what macOS could clear away.
     var free: Int64 { DiskSpace.empty(at: MachineLibrary.shared.store.root) }
 }
@@ -114,6 +122,14 @@ struct AndroidSheetPart: View {
             }
         }
         Section {
+            Picker(selection: Binding(get: { model.storageSize }, set: { model.storage = $0 })) {
+                ForEach(model.storageChoices.isEmpty ? [model.storageSize] : model.storageChoices, id: \.self) { Text("\($0) GB").tag($0) }
+            } label: {
+                Text("Storage")
+                Text("Takes only what the phone uses. You can raise it once later, not lower it.")
+            }
+        }
+        Section {
             LabeledContent {
                 EmptyView()
             } label: {
@@ -150,8 +166,8 @@ extension NewMachineModel {
     func createAndroid(title: String, name id: String) {
         guard let v = android.selected else { return }
         let device = android.device, memory = AndroidEmulator.memory(hostBytes: ProcessInfo.processInfo.physicalMemory)
-        let arguments = ["--display-name", title, "--version", v.api, "--device", device.id]
-        let placeholder = Machine(name: id, cpu: 4, memoryGiB: memory, diskGiB: AndroidEmulator.diskGiB(freeBytes: android.free) ?? 0, width: device.width, height: device.height,
+        let arguments = ["--display-name", title, "--version", v.api, "--device", device.id, "--disk", String(android.storageSize)]
+        let placeholder = Machine(name: id, cpu: 4, memoryGiB: memory, diskGiB: android.storageSize, width: device.width, height: device.height,
                                   installed: false, displayName: title, osVersion: v.name, osBuild: v.api, os: .android,
                                   device: device.id, deviceName: device.name)
         onCreate(InstallJob(name: id, title: title, arguments: arguments, placeholder: placeholder))

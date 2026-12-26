@@ -281,6 +281,10 @@ final class MachineSettingsModel: ObservableObject {
     @Published var isInstalled = true
     @Published var cores = ""
     @Published var disk = ""
+    /// An Android phone's storage (1.4.3): the sizes it can have; one, when it can't change any more.
+    @Published var storage = 0
+    @Published var storageChoices: [Int] = []
+    @Published var storageNote = ""
     /// The three switches Sparehost Companion changes inside the virtual Mac (GuestSwitches), as it last said.
     @Published var guest = GuestSwitches.State()
     /// nil: it isn't running, or its companion can't be asked yet (guestNote says why).
@@ -318,6 +322,15 @@ final class MachineSettingsModel: ObservableObject {
         if isAndroid {
             memoryChoices = AndroidEmulator.memoryChoices(hostBytes: host, current: memory)
             recommendedMemory = AndroidEmulator.memory(hostBytes: host)
+            storage = machine.diskGiB
+            if let directory = try? library.store.directory(name) {
+                let folder = AndroidFolder(machine: directory)
+                storageChoices = folder.storageChoices(current: storage)
+                storageNote = folder.hasAdded ? "Raised already: Android adds storage once."
+                    : storage > folder.ownDiskGiB ?? storage ? "Applies the next time it starts. After that it can't change again."
+                    : storageChoices.count > 1 ? "Can be raised once, and not lowered: Android can't give storage back."
+                    : "This Mac has too little free space to raise it."
+            }
         }
         if working == nil, !machine.isPhone { checkGuest() }
     }
@@ -384,6 +397,12 @@ final class MachineSettingsModel: ObservableObject {
     /// Read when it starts, so a change made while it runs waits for the next start.
     func setMemory(_ size: Int) {
         guard let setting = try? SettingsCatalog.named("memory", scope: .machine) else { return }
+        do { try SettingsApply.apply(setting, machine: name, value: String(size), store: library.store) }
+        catch { if let window { NSAlert(error: error).beginSheetModal(for: window) } }
+        reload()
+    }
+    func setStorage(_ size: Int) {
+        guard let setting = try? SettingsCatalog.named("storage", scope: .machine) else { return }
         do { try SettingsApply.apply(setting, machine: name, value: String(size), store: library.store) }
         catch { if let window { NSAlert(error: error).beginSheetModal(for: window) } }
         reload()
@@ -631,10 +650,19 @@ struct MachinePane: View {
                 if !model.memoryNote.isEmpty { Text(model.memoryNote) }
             }
             .disabled(!model.isInstalled)
+            if model.isAndroid {
+                Picker(selection: Binding(get: { model.storage }, set: { model.setStorage($0) })) {
+                    ForEach(model.storageChoices, id: \.self) { Text("\($0) GB").tag($0) }
+                } label: {
+                    Text("Storage")
+                    if !model.storageNote.isEmpty { Text(model.storageNote) }
+                }
+                .disabled(!model.isInstalled || model.storageChoices.count < 2)
+            }
             LabeledContent("Cores", value: model.cores)
-            LabeledContent("Disk", value: model.disk)
+            if !model.isAndroid { LabeledContent("Disk", value: model.disk) }
         } footer: {
-            Text("Sparehost chose the cores and disk for \(model.version ?? "its macOS") when it was made.").foregroundStyle(.secondary)
+            Text("Sparehost chose the cores\(model.isAndroid ? "" : " and disk") for \(model.version ?? "its macOS") when it was made.").foregroundStyle(.secondary)
         }
     }
 

@@ -323,6 +323,8 @@ final class CLI {
                                 A Windows machine has clipboard, sound, passwordless and awake
                                 An Android phone has clipboard (text) and sound
     set NAME memory GB          A desktop's or an Android phone's memory, such as 8; applies the next time it starts
+    set NAME storage GB         An Android phone's storage, such as 24: once after it was made, and only up; its
+                                files stay. Applies the next time it starts
     set SETTING on|off          Sparehost's: toolbar-in-full-screen, ask-before-closing-tab,
                                 check-updates, install-updates
     updates [--check]           Version and update settings; --check checks now (app open)

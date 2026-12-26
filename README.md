@@ -27,7 +27,9 @@ touching your own desktop.
   to get apps from the Play Store. It has no lock screen, its screen stays on, and it keeps its apps and sign-ins. Drag
   its tab out and the window becomes the phone, with Back, Home and Recents. `sparehost adb NAME` says how `adb` reaches it,
   for tools of your own. Google makes the emulator for developing and testing apps, and some apps (banking, some streaming)
-  refuse to run in one. Nothing of Google's ships with Sparehost.
+  refuse to run in one. Nothing of Google's ships with Sparehost. Choose its storage when you make it, 6 GB or more; you
+  can raise it once later in Settings, with everything on the phone kept (1.4.3). It can't be lowered: Android can't give
+  storage back. The phone shows the added part as a storage of its own: photos, videos and downloads go there.
 - **Windows 11, too.** Choose Windows 11 in New Virtual Machine, pick your language on Microsoft's own download page (it
   opens inside Sparehost) and click their Download button. Sparehost downloads it, checks it against Microsoft's
   checksum and installs it with no window, about half an hour after the download. Windows needs your own licence. Windows

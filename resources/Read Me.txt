@@ -41,7 +41,8 @@ Google Play. Read Google's terms and click Agree (once), pick a Pixel and an And
 downloads it from Google (about 2 GB), checks it and starts it. Sign in with a Google Account on the phone to get apps.
 It has no lock screen, stays awake and keeps its apps and sign-ins. Back, Home and Recents are in the bar over the screen;
 drag its tab out and the window becomes the phone. Google makes the emulator for developing and testing apps, and some
-apps (banking, for one) refuse to run in it. It needs about 16 GB free the first time.
+apps (banking, for one) refuse to run in it. It needs about 16 GB free the first time. Its storage is yours to choose, 6 GB
+or more, and Settings can raise it once later with everything on the phone kept (1.4.3); it can't be lowered.
 
 Windows 11 (1.2.0): in New Virtual Machine, click Windows 11, then Continue. Microsoft's own download page opens inside
 Sparehost: choose Windows 11, your language, and click their Download button. Sparehost downloads it (about 8.5 GB),

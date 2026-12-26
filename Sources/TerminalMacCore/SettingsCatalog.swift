@@ -15,6 +15,8 @@ public struct SettingInfo: Equatable {
         case screen
         /// Its memory in whole GB (1.2.2), read when it starts.
         case memory
+        /// An Android phone's storage in whole GB (1.4.3), read when it starts. It only grows.
+        case storage
         /// Changed while the virtual Mac runs, by the process that runs it (1.1.4.1: Mute microphone; 1.1.5: Share
         /// camera); back to off at every start.
         case live
@@ -23,8 +25,8 @@ public struct SettingInfo: Equatable {
     public let scope: Scope
     public let title: String
     public let kind: Kind
-    /// What `set` takes: on/off for switches, sharp/standard for the screen, a number of GB for the memory.
-    public var values: [String] { kind == .screen ? ["sharp", "standard"] : kind == .memory ? ["GB"] : ["on", "off"] }
+    /// What `set` takes: on/off for switches, sharp/standard for the screen, a number of GB for the memory and storage.
+    public var values: [String] { kind == .screen ? ["sharp", "standard"] : kind == .memory || kind == .storage ? ["GB"] : ["on", "off"] }
 }
 
 public enum SettingsCatalog {
@@ -48,19 +50,21 @@ public enum SettingsCatalog {
         SettingInfo(name: "awake", scope: .machine, title: "Keep it awake", kind: .guest),
         SettingInfo(name: "screen", scope: .machine, title: "Screen", kind: .screen),
         SettingInfo(name: "memory", scope: .machine, title: "Memory", kind: .memory),
+        SettingInfo(name: "storage", scope: .machine, title: "Storage", kind: .storage),
     ]
 
     /// What a Windows machine has of them; the others are not there for Windows yet, or are about macOS.
     public static let onWindows: Set<String> = ["clipboard", "sound", "passwordless", "awake", "memory"]
     public static func macOnly(_ name: String) -> String { "\(name) is only for a virtual Mac. A Windows machine has: \(onWindows.sorted().joined(separator: ", "))." }
     /// What an Android phone has of them; an iPhone or iPad has none.
-    public static let onAndroid: Set<String> = ["clipboard", "sound", "memory"]
+    public static let onAndroid: Set<String> = ["clipboard", "sound", "memory", "storage"]
     /// The settings a machine has.
     public static func machine(_ guest: GuestOS) -> [SettingInfo] {
         all.filter { $0.scope == .machine && refusal($0.name, guest) == nil }
     }
     /// Why this machine doesn't have that setting; nil when it does.
     public static func refusal(_ name: String, _ guest: GuestOS) -> String? {
+        if name == "storage", guest == .macOS || guest == .windows { return "Only an Android phone's storage can be changed. This machine keeps the disk it was made with." }
         switch guest {
         case .macOS: return nil
         case .windows: return onWindows.contains(name) ? nil : macOnly(name)
@@ -76,7 +80,7 @@ public enum SettingsCatalog {
                                     : "Unknown setting '\(name)'. Settings: \(names)")
     }
 
-    /// on/off (also true/false, yes/no, 1/0) for a switch; sharp/standard for the screen; a number for the memory. Returns the canonical value.
+    /// on/off (also true/false, yes/no, 1/0) for a switch; sharp/standard for the screen; a number for the memory and storage. Returns the canonical value.
     public static func value(_ raw: String, for setting: SettingInfo) throws -> String {
         let word = raw.lowercased()
         if setting.kind == .screen {
@@ -86,7 +90,7 @@ public enum SettingsCatalog {
             default: throw Failure("\(setting.name) takes sharp or standard")
             }
         }
-        if setting.kind == .memory {
+        if setting.kind == .memory || setting.kind == .storage {
             let number = word.replacingOccurrences(of: "gb", with: "").trimmingCharacters(in: .whitespaces)
             guard let gigabytes = Int(number), (1...1024).contains(gigabytes) else { throw Failure("\(setting.name) takes a whole number of GB, such as 8") }
             return String(gigabytes)
