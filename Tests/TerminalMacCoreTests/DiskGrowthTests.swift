@@ -6,7 +6,7 @@ final class DiskGrowthTests: XCTestCase {
     private let gib: UInt64 = 1_073_741_824
 
     /// A small disk with a partition table as diskutil or Windows' diskpart leave it, made with the same code that reads it.
-    private func disk(_ parts: [(type: String, first: UInt64, last: UInt64)], sectors: UInt64, fill: [UInt64: UInt8] = [:]) throws -> URL {
+    private func disk(_ parts: [(type: String, first: UInt64, last: UInt64)], sectors: UInt64, fill: [UInt64: UInt8] = [:], entriesAt: UInt64 = 2) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("growth-\(UUID().uuidString).img")
         addTeardownBlock { try? FileManager.default.removeItem(at: url) }
         var entries = Data(count: 128 * 128), header = Data(count: 512)
@@ -19,7 +19,7 @@ final class DiskGrowthTests: XCTestCase {
         }
         header.replaceSubrange(0..<8, with: Data("EFI PART".utf8))
         put(&header, 8, 4, 0x10000); put(&header, 12, 4, 92); put(&header, 24, 8, 1); put(&header, 32, 8, sectors - 1); put(&header, 40, 8, 34); put(&header, 48, 8, sectors - 34)
-        put(&header, 72, 8, 2); put(&header, 80, 4, 128); put(&header, 84, 4, 128); put(&header, 88, 4, UInt64(DiskGrowth.crc(entries)))
+        put(&header, 72, 8, entriesAt); put(&header, 80, 4, 128); put(&header, 84, 4, 128); put(&header, 88, 4, UInt64(DiskGrowth.crc(entries)))
         put(&header, 16, 4, UInt64(DiskGrowth.crc(header.prefix(92))))
         FileManager.default.createFile(atPath: url.path, contents: nil)
         let file = try FileHandle(forUpdating: url)
@@ -83,6 +83,23 @@ final class DiskGrowthTests: XCTestCase {
         let bad = try disk([(DiskGrowth.apfs, 40, 4000)], sectors: 8192)
         let file = try FileHandle(forUpdating: bad); try file.seek(toOffset: 1024 + 40); try file.write(contentsOf: Data([9])); try file.close()
         XCTAssertThrowsError(try DiskGrowth.table(of: bad), "a table whose checksum is wrong")
+    }
+
+    /// The system inside can write anything into its table: a wrong one is refused, and never stops Sparehost.
+    func testBrokenTablesAreRefused() throws {
+        for place in [UInt64.max, UInt64.max / 512 + 1, 8192, 8191, 0] {
+            XCTAssertThrowsError(try DiskGrowth.table(of: disk([(DiskGrowth.apfs, 40, 4000)], sectors: 8192, entriesAt: place)), "\(place)")
+        }
+        for (first, last) in [(UInt64(0), UInt64.max), (5000, 4000), (40, 8192), (0, 4000)] {
+            XCTAssertThrowsError(try DiskGrowth.table(of: disk([(DiskGrowth.apfs, first, last)], sectors: 8192)), "\(first) \(last)")
+        }
+        // A Recovery of one sector, off the usual 4 KB steps: nothing to free, and no crash.
+        let url = try disk([(DiskGrowth.apfs, 40, 4000), (DiskGrowth.recovery, 4001, 4001)], sectors: 8192, fill: [4001: 5])
+        let copy = try grown(url, to: 16384)
+        XCTAssertEqual(try byte(copy, DiskGrowth.table(of: copy).partitions[1].first), 5)
+        // One as long as the whole disk, with hardly any room added.
+        let full = try disk([(DiskGrowth.recovery, 34, 8191)], sectors: 8192)
+        XCTAssertThrowsError(try grown(full, to: 8193))
     }
 
     func testSizes() {

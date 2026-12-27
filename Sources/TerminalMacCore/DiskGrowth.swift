@@ -67,14 +67,17 @@ public enum DiskGrowth {
         guard (92...512).contains(length), (1...1024).contains(count), size >= 128, size <= 1024, size % 8 == 0 else { throw unreadable }
         var bare = header.prefix(length); bare.set(16, 4, 0)
         guard UInt64(crc(bare)) == header.number(16, 4) else { throw unreadable }
-        try file.seek(toOffset: header.number(72, 8) * sector)
+        // The system inside writes this table, so every place in it is checked before it is used.
+        let place = header.number(72, 8)
+        guard place >= 2, place < sectors, UInt64(count * size) <= (sectors - place) * sector else { throw unreadable }
+        try file.seek(toOffset: place * sector)
         guard let entries = try file.read(upToCount: count * size), entries.count == count * size, UInt64(crc(entries)) == header.number(88, 4) else { throw unreadable }
         var partitions: [Partition] = []
         for i in 0..<count {
             let e = Data(entries[(i * size)..<((i + 1) * size)])
             guard e.prefix(16).contains(where: { $0 != 0 }) else { continue }
             let first = e.number(32, 8), last = e.number(40, 8)
-            guard first <= last, last < sectors else { throw unreadable }
+            guard first >= 2, first <= last, last < sectors else { throw unreadable }
             partitions.append(Partition(index: i, type: guid(e), first: first, last: last))
         }
         return Table(header: header, entries: entries, entrySize: size, sectors: sectors, partitions: partitions.sorted { $0.first < $1.first })
@@ -90,7 +93,9 @@ public enum DiskGrowth {
         let lastUsable = new - tableSectors - 2
         try file.truncate(atOffset: new * sector)
         if let part = table.partitions.last, part.type == recovery {
-            let count = part.last - part.first + 1, first = (lastUsable + 1 - count) / 8 * 8
+            let count = part.last - part.first + 1
+            guard count <= lastUsable else { throw Failure("The added storage is too small.") }
+            let first = (lastUsable + 1 - count) / 8 * 8
             guard first >= part.first else { throw Failure("The added storage is too small.") }
             // Read from the original, so it doesn't matter when the old and new places overlap.
             let apart = first > part.last
@@ -109,8 +114,10 @@ public enum DiskGrowth {
             // Its old place is empty room now, and takes none on this Mac.
             if apart {
                 let start = (part.first * sector + 4095) / 4096 * 4096, end = (part.last + 1) * sector / 4096 * 4096
-                var hole = fpunchhole_t(fp_flags: 0, reserved: 0, fp_offset: off_t(start), fp_length: off_t(end - start))
-                _ = fcntl(file.fileDescriptor, F_PUNCHHOLE, &hole)
+                if end > start {
+                    var hole = fpunchhole_t(fp_flags: 0, reserved: 0, fp_offset: off_t(start), fp_length: off_t(end - start))
+                    _ = fcntl(file.fileDescriptor, F_PUNCHHOLE, &hole)
+                }
             }
             table.entries.set(part.index * table.entrySize + 32, 8, first)
             table.entries.set(part.index * table.entrySize + 40, 8, first + count - 1)
