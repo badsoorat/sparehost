@@ -77,7 +77,9 @@ public struct Qcow2Image {
 
     /// Writes the plain disk to `destination` (made new; an existing file is refused). Clusters of zeros are skipped, so
     /// the file takes only the space the disk really uses. `progress` gets 0...1 as it goes; `isCancelled` is asked often.
-    public static func convert(from source: URL, to destination: URL, progress: ((Double) -> Void)? = nil,
+    /// `limit`: the machine's disk size; an image that says it is larger is refused before anything is written (a made-up
+    /// image could otherwise unpack into far more than its own size and fill this Mac's disk).
+    public static func convert(from source: URL, to destination: URL, limit: UInt64? = nil, progress: ((Double) -> Void)? = nil,
                                isCancelled: () -> Bool = { false }) throws {
         let input = open(source.path, O_RDONLY | O_CLOEXEC)
         guard input >= 0 else { throw Failure("Can't open the disk image: \(String(cString: strerror(errno)))") }
@@ -95,6 +97,7 @@ public struct Qcow2Image {
         let image = try Qcow2Image(header: read(0, Int(min(fileSize, 112))))
         let size = image.clusterSize
         let entriesPerL2 = size / 8
+        if let limit, image.virtualSize > limit { throw Failure("The disk image is larger than the disk asked for") }
 
         let output = open(destination.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         guard output >= 0 else { throw Failure("Can't make the disk: \(String(cString: strerror(errno)))") }

@@ -104,6 +104,9 @@ final class UbuntuHelper: @unchecked Sendable {
 
     /// A new connection from the helper; it replaces an earlier one.
     func attach(fd: Int32, close: @escaping () -> Void) {
+        // The other end is the machine: when it hangs up, a write must fail, not end Sparehost (SIGPIPE).
+        var one: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
         let old: (() -> Void)? = gate.withLock {
             let before = hangUp
             descriptor = fd; hangUp = close
@@ -129,13 +132,22 @@ final class UbuntuHelper: @unchecked Sendable {
     }
 
     private func exchange(_ what: String, _ values: [String: String], timeout: TimeInterval) throws -> [String: String] {
-        let fd = gate.withLock { descriptor }
+        // Its own handle on the line for this one question: a new call from the helper closes the old line meanwhile
+        // (attach), and this question must never be written to whatever got that number next.
+        let (line, fd): (Int32, Int32) = gate.withLock { (descriptor, descriptor >= 0 ? dup(descriptor) : -1) }
         let gone = Failure("Sparehost's helper inside it isn't answering yet. Ubuntu may still be starting: try again in a few seconds.")
         guard fd >= 0 else { throw gone }
+        defer { close(fd) }
+        func drop(_: Int32) { self.drop(line) }
         let id = UUID().uuidString
         let question = WindowsCompanionLine.ask(what, values, id: id)
-        let sent = question.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
-        guard sent == question.count else { drop(fd); throw gone }
+        var sent = 0
+        while sent < question.count {
+            let n = question.withUnsafeBytes { write(fd, $0.baseAddress! + sent, $0.count - sent) }
+            if n < 0 && errno == EINTR { continue }
+            guard n > 0 else { drop(fd); throw gone }
+            sent += n
+        }
         var pending = Data()
         let deadline = Date().addingTimeInterval(timeout)
         while true {
@@ -365,7 +377,8 @@ final class UbuntuInstaller: NSObject, VZVirtualMachineDelegate {
         // Canonical's disk, unpacked into the machine's own (which takes only what is used), then made as long as asked.
         let (from, to) = (image, file(UbuntuMachines.disk))
         do {
-            try await Task.detached { try Qcow2Image.convert(from: from, to: to) }.value
+            let most = UInt64(machine.diskGiB) * 1_073_741_824
+            try await Task.detached { try Qcow2Image.convert(from: from, to: to, limit: most) }.value
             let size = (try fm.attributesOfItem(atPath: to.path)[.size] as? UInt64) ?? 0
             let wanted = UInt64(machine.diskGiB) * 1_073_741_824
             guard size > 0, size <= wanted else { throw Failure("Canonical's disk is larger than the \(machine.diskGiB) GB asked for.") }
