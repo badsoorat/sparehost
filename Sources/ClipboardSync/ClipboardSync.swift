@@ -62,6 +62,9 @@ public final class ClipboardSync {
     public private(set) var on = false
     /// Which of an item's kinds to read and send; all of them between two Macs. Windows uses a few (WindowsClipboard).
     public var kinds: ([String]) -> [String] = { $0 }
+    /// Ubuntu: copied files never cross, either way, and what arrives is held to `kinds` too. Its line can be taken by any
+    /// program inside it, so a file copied on this Mac must not be offered there.
+    public var noFiles = false
     /// Windows: its helper forgets everything when the line ends (a restart, another person signing in), and says by itself
     /// when it goes. So quiet is never taken for gone (a pause, this Mac asleep), and a new line gets this Mac's copy again.
     public var forgetful = false
@@ -73,8 +76,15 @@ public final class ClipboardSync {
     /// Host: the companion's build, from its hello.
     public private(set) var otherBuild: Int?
 
+    /// The Mac's clipboard. A test names one of its own (SPAREHOST_CLIPBOARD_TEST), so it never reads or changes what
+    /// the person has copied.
+    public nonisolated static var standard: NSPasteboard {
+        guard let name = ProcessInfo.processInfo.environment["SPAREHOST_CLIPBOARD_TEST"], !name.isEmpty else { return .general }
+        return NSPasteboard(name: NSPasteboard.Name(name))
+    }
+
     /// `legacyFolder`: 1.0.1's clipboard folder, emptied of anything a run left there.
-    public init(side: Side, legacyFolder: URL? = nil, build: Int = 0, pasteboard: NSPasteboard = .general,
+    public init(side: Side, legacyFolder: URL? = nil, build: Int = 0, pasteboard: NSPasteboard = ClipboardSync.standard,
                 log: @escaping (String) -> Void) {
         self.side = side
         self.pasteboard = pasteboard
@@ -243,7 +253,7 @@ public final class ClipboardSync {
         case .skip(let why):
             log("clipboard: not sent (\(why))")
         case .files(let urls):
-            offerFiles(urls)
+            if noFiles { log("clipboard: not sent (copied files don't cross to this machine)") } else { offerFiles(urls) }
         case .items(let items):
             if line.send(["t": "clip", "items": items]) { log("clipboard: sent \(Self.describe(items))") }
             else { log("clipboard: not sent (the line just closed)") }
@@ -277,13 +287,14 @@ public final class ClipboardSync {
             // Only while sync is on: on the host the toggle, on the guest what Sparehost last said.
             // A kind that points at a file is refused: the next copy from here would otherwise offer that file as ours.
             guard side == .host ? on : hostOn, let sent = message["items"] as? [[String: Data]] else { return }
-            let items = sent.map { item in item.filter { !ClipFiles.namesFiles($0.key, $0.value) } }.filter { !$0.isEmpty }
+            var items = sent.map { item in item.filter { !ClipFiles.namesFiles($0.key, $0.value) } }.filter { !$0.isEmpty }
+            if noFiles { items = items.map { item in let kept = Set(kinds(Array(item.keys))); return item.filter { kept.contains($0.key) } }.filter { !$0.isEmpty } }
             guard !items.isEmpty else { return }
             Self.write(items, to: pasteboard)
             handled = pasteboard.changeCount; copiedHere = false
             log("clipboard: received \(Self.describe(items))")
         case "files":
-            guard side == .host ? on : hostOn, let id = message["id"] as? String, ClipFiles.isID(id),
+            guard !noFiles, side == .host ? on : hostOn, let id = message["id"] as? String, ClipFiles.isID(id),
                   let list = message["items"] as? [[String: Any]] else { return }
             // Each name must be a plain name (ClipFiles); the files themselves come at the paste.
             let names = list.compactMap { $0["name"] as? String }.filter { ClipFiles.safeComponents($0)?.count == 1 }

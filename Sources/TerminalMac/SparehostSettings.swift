@@ -261,10 +261,11 @@ final class MachineSettingsModel: ObservableObject {
     @Published var title = ""
     @Published var version: String?
     @Published var isOn = false
-    /// A Windows machine has Sync clipboard, two of the inside switches, Sound and its sizes.
+    /// A Windows machine has Sync clipboard, two of the inside switches, Sound, Microphone and its sizes.
     @Published var isWindows = false
     @Published var isIOS = false
     @Published var isAndroid = false
+    @Published var isUbuntu = false
     @Published var syncClipboard = false
     /// 1.1.4: this Mac's speakers and microphone, read when it starts.
     @Published var sound = true
@@ -274,6 +275,8 @@ final class MachineSettingsModel: ObservableObject {
     @Published var camera = CameraView.notSetUp(start: false, downloads: true)
     /// macOS doesn't let Sparehost use this Mac's camera, and this virtual Mac has one.
     @Published var cameraBlocked = false
+    /// An Android phone's Camera: a plain switch, without OBS.
+    @Published var androidCamera = false
     @Published var sharp = true
     @Published var memory = 4
     @Published var memoryChoices: [Int] = []
@@ -304,12 +307,19 @@ final class MachineSettingsModel: ObservableObject {
         isWindows = machine.isWindows
         isIOS = machine.isIOS
         isAndroid = machine.isAndroid
+        isUbuntu = machine.isUbuntu
         isOn = library.running(name) != nil
         syncClipboard = SparehostPrefs.bool(vm: name, "syncClipboard", default: false)
         sound = SparehostPrefs.bool(vm: name, "sound", default: true)
         microphone = SparehostPrefs.bool(vm: name, "microphone", default: true)
         microphoneRefused = MicrophoneAccess.state == .refused
-        if !isWindows { reloadCamera() }
+        if isWindows { microphone = WindowsRuntime.microphoneIsOn(name) }
+        if isAndroid {
+            microphone = AndroidRuntime.isOn("microphone", name)
+            androidCamera = AndroidRuntime.isOn("camera", name)
+            cameraBlocked = CameraAccess.state == .refused
+        }
+        if !isWindows, !isUbuntu { reloadCamera() }
         sharp = machine.displayScale == 2
         let host = ProcessInfo.processInfo.physicalMemory
         isInstalled = machine.installed
@@ -342,8 +352,7 @@ final class MachineSettingsModel: ObservableObject {
     }
 
     func setSyncClipboard(_ on: Bool) {
-        SparehostPrefs.set(on, vm: name, "syncClipboard")
-        library.running(name)?.clipboard?.setOn(on)
+        ClipboardSwitch.set(on, machine: name)
         syncClipboard = on
         MachineWindowController.containing(name)?.refresh()
     }
@@ -364,9 +373,22 @@ final class MachineSettingsModel: ObservableObject {
         }
     }
 
+    /// An Android phone's Camera. macOS is asked now if it never was, as for the microphone.
+    func setAndroidCamera(_ on: Bool) {
+        guard let setting = try? SettingsCatalog.named("camera", scope: .machine) else { return }
+        do { try SettingsApply.apply(setting, machine: name, value: on ? "on" : "off", store: library.store) }
+        catch { if let window { NSAlert(error: error).beginSheetModal(for: window) }; return }
+        androidCamera = on
+        guard on, CameraAccess.state == .notAsked else { return }
+        Task { @MainActor in
+            await CameraAccess.settle(limit: 600)
+            cameraBlocked = CameraAccess.state == .refused
+        }
+    }
+
     /// Only the camera's row: the download moves it several times a second.
     func reloadCamera() {
-        guard !isWindows else { return }
+        guard !isWindows, !isUbuntu, !isAndroid else { return }
         let now = CameraSetup.view(name)
         if now != camera { camera = now }
         let blocked = CameraSetup.wanted(name) && CameraAccess.state == .refused && !CameraAccess.testPattern
@@ -436,6 +458,9 @@ final class MachineSettingsModel: ObservableObject {
                 guest = state
                 guestKnown = true
                 guestNote = ""
+            } else if isUbuntu {
+                guestKnown = false
+                guestNote = "Ubuntu is still starting."
             } else if isWindows {
                 guestKnown = false
                 guestNote = WindowsGuest(exchange)?.isIn == true ? "Windows is still starting." : "Sparehost can't see these in Windows yet. Turning one on first adds Sparehost Companion there (once, about a minute)."
@@ -456,7 +481,7 @@ final class MachineSettingsModel: ObservableObject {
         if working == switchName, let text = outcome[switchName] { return text }
         if let text = outcome[switchName] { return text }
         // Why they can't change now is said once, under the group (1.1.0), not under every switch.
-        return (guestKnown && guest.isOn(switchName) ? "On. " : "") + GuestSwitches.detail(switchName, guestKnown ? guest : nil, windows: isWindows)
+        return (guestKnown && guest.isOn(switchName) ? "On. " : "") + GuestSwitches.detail(switchName, guestKnown ? guest : nil, windows: isWindows, ubuntu: isUbuntu)
     }
 
     /// Keep it unlocked is only for a virtual Mac that has a password.
@@ -472,14 +497,14 @@ final class MachineSettingsModel: ObservableObject {
         guard let runtime = library.running(name), working == nil else { return }
         let exchange = runtime.directory.appendingPathComponent("exchange")
         working = switchName
-        outcome[switchName] = isWindows ? "Checking Windows…" : "Checking the virtual Mac…"
+        outcome[switchName] = isWindows ? "Checking Windows…" : isUbuntu ? "Checking Ubuntu…" : "Checking the virtual Mac…"
         Task { @MainActor in
             defer { working = nil }
             let state: GuestSwitches.State
             switch await GuestSwitches.ready(exchange, note: { self.outcome[switchName] = $0 }) {
             case .ready(let ready): state = ready
             case .notYet(let why): outcome[switchName] = Companion.notYet(why, title: title) ?? "Not changed."; return
-            case .failed(let why): outcome[switchName] = isWindows ? why : why + " Then try again."; return
+            case .failed(let why): outcome[switchName] = isWindows || isUbuntu ? why : why + " Then try again."; return
             }
             guest = state; guestKnown = true
             do {
@@ -500,7 +525,7 @@ final class MachineSettingsModel: ObservableObject {
                     guard let typed = await askNewPassword() else { outcome[switchName] = nil; checkGuest(); return }
                     newPassword = typed
                 }
-                outcome[switchName] = isWindows ? "Changing it inside Windows…" : "Changing it inside the virtual Mac…"
+                outcome[switchName] = isWindows ? "Changing it inside Windows…" : isUbuntu ? "Changing it inside Ubuntu…" : "Changing it inside the virtual Mac…"
                 let (after, steps) = try await GuestSwitches.change(switchName, on: turnOn, exchange: exchange, password: password, newPassword: newPassword)
                 guest = after
                 if after.passwordless || !after.hasPassword { kept.delete() }
@@ -519,7 +544,7 @@ final class MachineSettingsModel: ObservableObject {
         guard let window else { return nil }
         let alert = NSAlert()
         alert.messageText = "\(GuestSwitches.title(switchName)): “\(title)”"
-        alert.informativeText = "Type the \(isWindows ? "Windows" : "virtual Mac's") password. Sparehost uses it once to make the change and doesn't keep it."
+        alert.informativeText = "Type the \(isWindows ? "Windows" : isUbuntu ? "Ubuntu" : "virtual Mac's") password. Sparehost uses it once to make the change and doesn't keep it."
         alert.addButton(withTitle: turnOn ? "Turn On" : "Turn Off")
         alert.addButton(withTitle: "Cancel")
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 22))
@@ -574,7 +599,7 @@ struct MachinePane: View {
                     LabeledContent("Device", value: MachineLibrary.shared.machine(model.name)?.deviceName ?? "iPhone")
                     LabeledContent("System", value: model.version ?? "iOS")
                 } footer: {
-                    Text("Apple's simulator, from Xcode. Switch the device with the menu in its window. Each device keeps its own apps.")
+                    Text("Apple's simulator, from Xcode. Switch the device with the menu in its window. Each device keeps its own apps.").groupNote()
                 }
             }.formStyle(.grouped)
         } else if model.isAndroid {
@@ -583,7 +608,7 @@ struct MachinePane: View {
                     LabeledContent("Device", value: MachineLibrary.shared.machine(model.name)?.deviceName ?? "Android phone")
                     LabeledContent("System", value: model.version ?? "Android")
                 } footer: {
-                    Text("Google's Android Emulator. No lock screen, and its screen stays on, so it is always ready.").foregroundStyle(.secondary)
+                    Text("Google's Android Emulator. No lock screen, and its screen stays on, so it is always ready.").groupNote()
                 }
                 Section {
                     clipboard("Copy text on this Mac or the phone, paste it on the other. Pictures and files don't cross.")
@@ -591,16 +616,78 @@ struct MachinePane: View {
                         Text("Sound")
                         Text("Plays through this Mac's speakers. " + model.soundNote)
                     }
+                    Toggle(isOn: Binding(get: { model.microphone }, set: { model.setMicrophone($0) })) {
+                        Text("Microphone")
+                        Text("Apps on the phone hear this Mac's microphone. " + (model.microphone && !model.sound ? "Needs Sound on. " : "") + model.soundNote)
+                    }
+                    // Still owed: a live proof that the picture reaches the phone (AndroidEmulator.media says why it may not).
+                    Toggle(isOn: Binding(get: { model.androidCamera }, set: { model.setAndroidCamera($0) })) {
+                        Text("Camera")
+                        Text("Apps on the phone see this Mac's camera. " + model.soundNote)
+                    }
+                } footer: {
+                    VStack(alignment: .leading) {
+                        if model.microphone, model.microphoneRefused {
+                            refused("macOS doesn't let Sparehost use the microphone, so the phone hears nothing.", symbol: "mic.slash", page: MicrophoneAccess.privacyPage)
+                        }
+                        if model.androidCamera, model.cameraBlocked {
+                            refused("macOS doesn't let Sparehost use the camera, so the phone doesn't see it.", symbol: "video.slash", page: CameraAccess.privacyPage)
+                        }
+                    }
                 }
                 sizes
             }
             .formStyle(.grouped)
             .toggleStyle(.switch)
             .scrollBounceBehavior(.basedOnSize)
-        } else if model.isWindows { windows } else { mac }
+        } else if model.isWindows { windows } else if model.isUbuntu { ubuntu } else { mac }
     }
 
-    /// A Windows machine's: Sync clipboard, two of the inside switches, Sound and its sizes.
+    /// An Android phone's or a Windows machine's: macOS said no, and where to change that.
+    private func refused(_ text: String, symbol: String, page: URL) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Label(text, systemImage: symbol).font(.callout).foregroundStyle(.secondary)
+            Spacer()
+            Button("Open Privacy Settings") { NSWorkspace.shared.open(page) }
+        }
+    }
+
+    /// An Ubuntu machine's: Sync clipboard, two of the inside switches, Sound, Microphone and its sizes.
+    private var ubuntu: some View {
+        Form {
+            Section {
+                clipboard("Copy on this Mac or in Ubuntu, paste in the other. Text and pictures.")
+                inside(GuestSwitches.onUbuntu)
+            } footer: {
+                insideNote
+            }
+            Section {
+                Toggle(isOn: Binding(get: { model.sound }, set: { model.setSound($0) })) {
+                    Text("Sound")
+                    Text("Plays through this Mac's speakers. " + model.soundNote)
+                }
+                Toggle(isOn: Binding(get: { model.microphone }, set: { model.setMicrophone($0) })) {
+                    Text("Microphone")
+                    Text("Hears this Mac's microphone, for meetings and dictation. " + model.soundNote)
+                }
+            } footer: {
+                if model.microphone, model.microphoneRefused {
+                    HStack(alignment: .firstTextBaseline) {
+                        Label("macOS doesn't let Sparehost use the microphone, so Ubuntu hears nothing.", systemImage: "mic.slash")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Open Privacy Settings") { NSWorkspace.shared.open(MicrophoneAccess.privacyPage) }
+                    }
+                }
+            }
+            sizes
+        }
+        .formStyle(.grouped)
+        .toggleStyle(.switch)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// A Windows machine's: Sync clipboard, two of the inside switches, Sound, Microphone and its sizes.
     private var windows: some View {
         Form {
             Section {
@@ -613,6 +700,14 @@ struct MachinePane: View {
                 Toggle(isOn: Binding(get: { model.sound }, set: { model.setSound($0) })) {
                     Text("Sound")
                     Text("Plays through this Mac's speakers. " + model.soundNote)
+                }
+                Toggle(isOn: Binding(get: { model.microphone }, set: { model.setMicrophone($0) })) {
+                    Text("Microphone")
+                    Text("Apps in Windows hear this Mac's microphone. " + (model.microphone && !model.sound ? "Needs Sound on. " : "") + model.soundNote)
+                }
+            } footer: {
+                if model.microphone, model.microphoneRefused {
+                    refused("macOS doesn't let Sparehost use the microphone, so Windows hears nothing.", symbol: "mic.slash", page: MicrophoneAccess.privacyPage)
                 }
             }
             sizes
@@ -641,7 +736,7 @@ struct MachinePane: View {
     }
     @ViewBuilder private var insideNote: some View {
         if !model.guestKnown, !model.guestNote.isEmpty {
-            Label(model.guestNote, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+            Label(model.guestNote, systemImage: "info.circle").font(.callout).groupNote()
         }
     }
 
@@ -665,7 +760,7 @@ struct MachinePane: View {
             .disabled(!model.isInstalled || model.storageChoices.count < 2)
             LabeledContent("Cores", value: model.cores)
         } footer: {
-            Text("Sparehost chose the cores for \(model.version ?? "its macOS") when it was made.").foregroundStyle(.secondary)
+            Text("Sparehost chose the cores for \(model.version ?? "its macOS") when it was made.").groupNote()
         }
     }
 
@@ -895,7 +990,7 @@ struct GeneralPane: View {
             } header: {
                 Text("Installers")
             } footer: {
-                Text(model.installersFooter).foregroundStyle(.secondary)
+                Text(model.installersFooter).groupNote()
             }
         }
         .onAppear { model.reloadInstallers(); model.command = SparehostCommand.status; model.reloadUpdates() }
@@ -960,10 +1055,18 @@ final class SettingsModel: ObservableObject {
     }
 }
 
+private extension View {
+    /// A note under a group: grey, and starting at the left like the rows above it (a form's footer can sit at the right).
+    func groupNote() -> some View {
+        foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     var body: some View {
-        HStack(spacing: 0) {
+        // The standard split view: macOS 26 draws its sidebar as floating glass. Always shown, always the same width.
+        NavigationSplitView(columnVisibility: .constant(.all)) {
             List(selection: Binding<SettingsPlace?>(get: { model.place }, set: { if let place = $0 { model.place = place } })) {
                 Label("General", systemImage: "gearshape").tag(SettingsPlace.general)
                 Section("Virtual Machines") {
@@ -985,8 +1088,10 @@ struct SettingsView: View {
                 }
             }
             .listStyle(.sidebar)
-            .frame(width: 210)
-            Divider()
+            .frame(minWidth: 210)
+            .navigationSplitViewColumnWidth(min: 210, ideal: 210, max: 210)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
             Group {
                 if let machine = model.machine {
                     MachinePane(model: machine).id(machine.name)
@@ -1025,10 +1130,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         let host = NSHostingController(rootView: SettingsView(model: model))
         window = NSWindow(contentViewController: host)
         super.init()
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.title = "General"
+        // An empty toolbar gives the title bar the height the sidebar's glass needs around the window's buttons.
+        window.toolbar = NSToolbar(identifier: "Settings")
+        window.toolbarStyle = .unified
         window.setContentSize(NSSize(width: 760, height: 600))
         window.center()
         model.window = window

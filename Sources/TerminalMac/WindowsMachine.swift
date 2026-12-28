@@ -67,6 +67,7 @@ final class WindowsRuntime: RunningMachine {
     private(set) var clipboard: ClipboardSync?
     private var clipboardLine: WindowsClipboardLine?
     private var updating: Task<[String: String], Error>?
+    private var adding: Task<Void, Error>?
     private var takingStorage = false
     private var lock: Int32
     private var loop: Task<Void, Never>?
@@ -94,11 +95,34 @@ final class WindowsRuntime: RunningMachine {
             mailbox = try Mailbox(directory.appendingPathComponent("host-control"), create: true)
             _ = try Mailbox(exchange, create: true)
             engine = try QEMUProcess(machine: machine, directory: directory, mode: .run,
-                                     sound: SparehostPrefs.bool(vm: machine.name, "sound", default: true), lock: lock)
+                                     sound: SparehostPrefs.bool(vm: machine.name, "sound", default: true),
+                                     microphone: Self.microphone(machine.name, log: log), lock: lock)
         } catch { close(lock); throw error }
         screen.log = log
     }
     deinit { if lock >= 0 { close(lock) } }
+
+    /// Its Microphone setting. The microphone is only used with the sound on.
+    static func microphoneIsOn(_ name: String) -> Bool {
+        guard let found = try? SettingsCatalog.named("microphone", scope: .machine), case .pref(let key, let fallback) = SettingsCatalog.kept(found, by: .windows).kind else { return false }
+        return SparehostPrefs.bool(vm: name, key, default: fallback)
+    }
+    static func wantsMicrophone(_ name: String) -> Bool { SparehostPrefs.bool(vm: name, "sound", default: true) && microphoneIsOn(name) }
+    /// Tests only (SPAREHOST_MIC_TEST=none): Windows gets a microphone that hears silence, and this Mac's is never touched, so
+    /// macOS doesn't ask about it.
+    nonisolated static var testSilence: Bool { ProcessInfo.processInfo.environment["SPAREHOST_MIC_TEST"] == "none" }
+    /// This start's microphone: this Mac's only once macOS has said yes. QEMU reaching for it without that would bring macOS's
+    /// question up later, with nobody there.
+    private static func microphone(_ name: String, log: (String) -> Void) -> QEMUCommand.Microphone {
+        guard wantsMicrophone(name) else { return .off }
+        if testSilence {
+            log("Windows: its microphone hears silence (SPAREHOST_MIC_TEST=none), not this Mac's microphone.")
+            return .silence
+        }
+        if MicrophoneAccess.state == .allowed { return .mac }
+        log("Windows: macOS doesn't let Sparehost use the microphone, so Windows starts without it.")
+        return .off
+    }
 
     func start() async throws {
         do {
@@ -138,23 +162,28 @@ final class WindowsRuntime: RunningMachine {
         _ = view   // takes the pictures from the first one, shown or not
         log("VM '\(machine.name)' is running (Windows, QEMU PID \(engine.pid)).")
         startClipboard()
-        // Raised storage needs the Companion inside; one that was never there comes in now, once Windows is at its desktop.
-        if FileManager.default.fileExists(atPath: storage.waiting.path), !WindowsCompanionSetup.isIn(directory) {
+        // Raised storage and Sync clipboard need the Companion inside; one that was never there comes in now, once Windows is
+        // at its desktop, whether or not a window shows it.
+        if FileManager.default.fileExists(atPath: storage.waiting.path) || clipboard?.on == true, !WindowsCompanionSetup.isIn(directory) {
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 20_000_000_000)
                 guard let self, state == "running", !stopping else { return }
-                do { _ = try await companion(["verb": "add"]) } catch { log("storage: Windows takes it at a later start: \(error.localizedDescription)") }
+                let raised = FileManager.default.fileExists(atPath: storage.waiting.path)
+                guard raised || clipboard?.on == true else { return }
+                do { try await addCompanion() } catch {
+                    if raised { log("storage: Windows takes it at a later start: \(error.localizedDescription)") }
+                    if clipboard?.on == true { log("clipboard: not shared yet: \(error.localizedDescription)") }
+                }
             }
         }
         loop = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled {
                 do { 
                     for request in try mailbox.requests() {
-                        let adding = request.action == "companion" && request.arguments["verb"] == "add"
-                        // Changes inside Windows take a while, and nothing waits for them.
-                        if request.action == "companion", !adding { Task { @MainActor [weak self] in await self?.handle(request) }; continue }
+                        // Changes inside Windows take a while, and nothing waits for them (adding the Companion takes its own turn).
+                        if request.action == "companion" { Task { @MainActor [weak self] in await self?.handle(request) }; continue }
                         // Typing can take minutes. Agents' mouse and keys wait for each other, and nothing else waits for them.
-                        guard adding || (request.action == "drive" && !["status", "screenshot", "snapshot"].contains(request.arguments["verb"] ?? "")) else { await handle(request); continue }
+                        guard request.action == "drive", !["status", "screenshot", "snapshot"].contains(request.arguments["verb"] ?? "") else { await handle(request); continue }
                         let before = input
                         input = Task { @MainActor [weak self] in
                             await before?.value
@@ -232,7 +261,7 @@ final class WindowsRuntime: RunningMachine {
         guard state == "running", !stopping else { throw Failure("It is \(stateName).") }
         switch arguments["verb"] ?? "" {
         case "state": return try await line.ask("state", timeout: 8)
-        case "add": try await WindowsCompanionSetup.run(on: self, engine: engine, line: line); return [:]
+        case "add": try await addCompanion(); return [:]
         case "update": return try await updateCompanion()
         case let verb where ["passwordless", "awake"].contains(verb):
             let values = try await line.ask(verb, arguments, timeout: 55)
@@ -240,6 +269,32 @@ final class WindowsRuntime: RunningMachine {
             return values
         case let verb: throw Failure("Unknown companion action: \(verb)")
         }
+    }
+
+    /// Brings the Companion in. It types, so it takes its turn among the agents' mouse and keys. Asked twice, it is still once.
+    private func addCompanion() async throws {
+        if let adding { return try await adding.value }
+        let before = input
+        let task = Task { @MainActor in
+            await before?.value
+            guard state == "running", !stopping else { throw Failure("It is \(stateName).") }
+            try await WindowsCompanionSetup.run(on: self, engine: engine, line: line)
+        }
+        adding = task
+        input = Task { _ = try? await task.value }
+        defer { adding = nil }
+        try await task.value
+    }
+
+    /// Sync clipboard was turned on while it runs: brings the Companion in if it isn't there, and waits until it shares the
+    /// clipboard. nil once it does (or the switch is off again); otherwise why not, in plain words.
+    func shareClipboard() async -> String? {
+        if !line.isOpen { do { try await addCompanion() } catch { return error.localizedDescription } }
+        for _ in 0..<40 {
+            guard let clipboard, clipboard.on, !clipboard.otherSideThere else { return nil }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        return "Windows isn't at its desktop: nobody is signed in there yet. Sign in to Windows, and Sync clipboard starts by itself."
     }
 
     private var storage: MachineStorage { MachineStorage(directory: directory, guest: .windows) }
@@ -387,20 +442,20 @@ enum WindowsDrive {
                 }
                 return (key, shift)
             }
-            // One change at a time with a short rest: Windows' first minutes are busy, and faster keys were lost (2026-12-15).
+            // One character at a time with a short rest: Windows' first minutes are busy, and faster keys were lost (2026-12-15).
+            // Each goes down and up in one message: were this Mac busy between the two, Windows would repeat the letter.
+            let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Typing into Windows")
+            defer { ProcessInfo.processInfo.endActivity(awake) }
             for (key, shift) in keys {
                 guard runtime.stateName == "running" || runtime.stateName == "stopping" else { throw Failure("It is \(runtime.stateName); the text isn't all typed.") }
-                if shift { screen.key(0x2A, down: true); await pause(12) }
-                screen.key(key, down: true)
-                await pause(12)
-                screen.key(key, down: false)
-                await pause(12)
-                if shift { screen.key(0x2A, down: false); await pause(12) }
+                let steps = KeyStrokes.character(key, shift: shift)
+                screen.press(steps)
+                await pause(KeyStrokes.rest(after: steps))
             }
         case "key":
-            let codes = try keys(arguments["key"] ?? "")
-            for code in codes { screen.key(code, down: true); await pause(20) }
-            for code in codes.reversed() { screen.key(code, down: false); await pause(20) }
+            let steps = KeyStrokes.chord(try keys(arguments["key"] ?? ""))
+            screen.press(steps)
+            await pause(KeyStrokes.rest(after: steps, each: 20))
         case let verb: throw Failure("Unknown guest action: \(verb)")
         }
         return [:]

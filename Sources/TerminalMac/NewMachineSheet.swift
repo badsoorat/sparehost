@@ -54,7 +54,7 @@ final class InstallJob {
         progress = SetupProgress(macOS: placeholder.versionTitle ?? "macOS")
         let process = Process()
         process.executableURL = executable
-        process.arguments = (isWindows ? ["create", name, "--windows"] : placeholder.isIOS ? ["create", name, "--ios"] : placeholder.isAndroid ? ["create", name, "--android"] : ["up", name, "--install-only"]) + arguments
+        process.arguments = (isWindows ? ["create", name, "--windows"] : placeholder.isIOS ? ["create", name, "--ios"] : placeholder.isAndroid ? ["create", name, "--android"] : placeholder.isUbuntu ? ["create", name, "--ubuntu"] : ["up", name, "--install-only"]) + arguments
         var environment = ProcessInfo.processInfo.environment
         environment["SPAREHOST_HOME"] = root.path
         process.environment = environment
@@ -129,6 +129,13 @@ final class NewMachineModel: ObservableObject {
     /// The tile picked on top.
     @Published var system: GuestOS = .macOS { didSet { if system != oldValue { followName(); keepInstaller = installerIsKept } } }
     @Published var windowsSource = WindowsSource.microsoft
+    /// The Ubuntu tile's version: the newest unless another is picked.
+    @Published var ubuntuVersion = UbuntuDownload.newest.version { didSet { if ubuntuVersion != oldValue { followUbuntu() } } }
+    var ubuntuRelease: UbuntuRelease { (try? UbuntuDownload.release(ubuntuVersion)) ?? UbuntuDownload.newest }
+    /// Canonical's disk for that version, kept here from an earlier setup.
+    var ubuntuIsKept: Bool {
+        InstallerCache(root: MachineLibrary.shared.store.root).items().contains { $0.isUbuntu && $0.complete && $0.build.hasPrefix(ubuntuRelease.version + "-") }
+    }
     @Published var loading = true
     @Published var choices: [Choice] = []
     @Published var all: [Choice] = []
@@ -156,6 +163,7 @@ final class NewMachineModel: ObservableObject {
         if !nameEdited || name.trimmingCharacters(in: .whitespaces).isEmpty { name = defaultName; nameEdited = false }
     }
     func followIOSName() { followName() }
+    private func followUbuntu() { followName(); keepInstaller = ubuntuIsKept }
     /// The iOS tile's own part (IOSSheet.swift).
     /// The iOS tile's own choices. What changes there changes this sheet too, so its Create button follows them.
     lazy var ios: IOSNewModel = {
@@ -199,6 +207,9 @@ final class NewMachineModel: ObservableObject {
 
     var keepNote: String {
         if system == .windows { return "8.5 GB. Skips the download next time." }
+        if system == .ubuntu {
+            return ubuntuIsKept ? "Already on this Mac: nothing downloads." : "\(Self.gb(ubuntuRelease.typicalBytes)). Skips the download next time."
+        }
         guard let selected else { return "" }
         if installerIsKept { return "Already on this Mac: nothing downloads." }
         let size = Self.gb(selected.sizeBytes)
@@ -214,6 +225,7 @@ final class NewMachineModel: ObservableObject {
             return NameMaker.unique(android.device.isTablet ? "Android tablet" : "Android phone", taken: Set(library.machines.map(\.title)))
         }
         if system == .windows { return NameMaker.unique(WindowsName.title, taken: Set(library.machines.map(\.title))) }
+        if system == .ubuntu { return NameMaker.unique(UbuntuName.title, taken: Set(library.machines.map(\.title))) }
         guard let selected else { return "" }
         return NameMaker.unique(selected.short, taken: Set(library.machines.map(\.title)))
     }
@@ -310,6 +322,11 @@ final class NewMachineModel: ObservableObject {
                             otherVMsMemoryGiB: library.machines.map(\.memoryGiB).max() ?? 0, freeDiskBytes: library.freeSpace,
                             downloadBytes: windowsSource == .microsoft ? WindowsDownload.typicalBytes : 0)
         }
+        if system == .ubuntu {
+            return .ubuntu(hostMemoryBytes: ProcessInfo.processInfo.physicalMemory, hostCores: ProcessInfo.processInfo.activeProcessorCount,
+                           otherVMsMemoryGiB: library.machines.map(\.memoryGiB).max() ?? 0, freeDiskBytes: library.freeSpace,
+                           downloadBytes: ubuntuIsKept ? 0 : ubuntuRelease.typicalBytes)
+        }
         guard let selected else { return nil }
         let root = library.store.root
         var probe = root
@@ -334,7 +351,7 @@ final class NewMachineModel: ObservableObject {
     var canCreate: Bool {
         if system == .ios { return ios.canCreate && !name.trimmingCharacters(in: .whitespaces).isEmpty }
         if system == .android { return android.canCreate && !name.trimmingCharacters(in: .whitespaces).isEmpty }
-        guard let plan, system == .windows || (!loading && selected != nil), !name.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        guard let plan, system == .windows || system == .ubuntu || (!loading && selected != nil), !name.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         if case .notEnoughDisk = plan.disk { return false }
         if case .notEnoughMemory = plan.memory { return false }
         return true   // no count limit: only disk space and memory decide
@@ -348,6 +365,7 @@ final class NewMachineModel: ObservableObject {
         if system == .android { createAndroid(title: title, name: id); return }
         guard let plan else { return }
         if system == .windows { createWindows(title: title, name: id, plan: plan); return }
+        if system == .ubuntu { createUbuntu(title: title, name: id, plan: plan); return }
         guard let selected else { return }
         var arguments = ["--display-name", title, "--memory", String(plan.memoryGiB), "--cpus", String(plan.cores), "--disk", String(storageSize), "--fit"]
         if let file = selected.file { arguments += ["--ipsw", file.path] }
@@ -361,6 +379,16 @@ final class NewMachineModel: ObservableObject {
         let placeholder = Machine(name: id, cpu: plan.cores, memoryGiB: plan.memoryGiB, diskGiB: storageSize, installed: false,
                                   scale: 2, displayName: title, osVersion: selected.version, osBuild: selected.build)
         SparehostPrefs.set(setUpForMe, vm: id, "setUpForMe")
+        onCreate(InstallJob(name: id, title: title, arguments: arguments, placeholder: placeholder))
+    }
+
+    /// Create, for an Ubuntu machine: the same child process as the others (`sparehost create NAME --ubuntu`).
+    func createUbuntu(title: String, name id: String, plan: ResourcePlan) {
+        let release = ubuntuRelease
+        var arguments = ["--display-name", title, "--version", release.version, "--memory", String(plan.memoryGiB), "--cpus", String(plan.cores), "--disk", String(storageSize)]
+        if keepInstaller { arguments.append("--keep-installer") }
+        let placeholder = Machine(name: id, cpu: plan.cores, memoryGiB: plan.memoryGiB, diskGiB: storageSize, width: 1440, height: 900, installed: false,
+                                  scale: 1, displayName: title, osVersion: release.version, os: .ubuntu)
         onCreate(InstallJob(name: id, title: title, arguments: arguments, placeholder: placeholder))
     }
 
@@ -382,6 +410,7 @@ struct NewMachineView: View {
     @ObservedObject var model: NewMachineModel
     @State private var options = false
     private var windows: Bool { model.system == .windows }
+    private var ubuntu: Bool { model.system == .ubuntu }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -397,18 +426,36 @@ struct NewMachineView: View {
                         model.name = value
                         model.nameEdited = !value.isEmpty
                     }))
-                    if windows { WindowsSourceMenu(model: model) } else { LabeledContent("macOS") { VersionPopUp(model: model).frame(maxWidth: 300) } }
-                    if !windows, let note = model.listNote { Text(note).font(.callout).foregroundStyle(.secondary) }
+                    if windows { WindowsSourceMenu(model: model) }
+                    else if ubuntu {
+                        Picker("Ubuntu", selection: $model.ubuntuVersion) {
+                            ForEach(UbuntuDownload.releases, id: \.version) { release in
+                                Text(release.version == UbuntuDownload.newest.version ? "\(release.title) (Recommended)" : release.title).tag(release.version)
+                            }
+                        }
+                    }
+                    else { LabeledContent("macOS") { VersionPopUp(model: model).frame(maxWidth: 300) } }
+                    if !windows, !ubuntu, let note = model.listNote { Text(note).font(.callout).foregroundStyle(.secondary) }
                 }
                 Section {
+                    if ubuntu {
+                        // Ubuntu's ready-made disk sets itself up: there is no other way to offer.
+                        LabeledContent {
+                            EmptyView()
+                        } label: {
+                            Text("Sets itself up")
+                            Text("Installs with no window, from Canonical's own disk. Its own account, no password.")
+                        }
+                    } else {
                     Toggle(isOn: $model.setUpForMe) {
                         Text("Set it up for me")
                         Text(!windows ? "Answers Apple's setup screens. No password, no Apple Account."
                              : model.setUpForMe ? "Installs with no window. Local account, no password." : "Installs with no window, then you answer Windows' questions in its tab.")
                     }
                     .toggleStyle(.switch)
+                    }
                 }
-                if windows || !model.loading, let plan = model.plan {
+                if windows || ubuntu || !model.loading, let plan = model.plan {
                     Section {
                         LabeledContent("Disk space") {
                             Text(plan.needLine).monospacedDigit().foregroundStyle(.secondary)
@@ -431,7 +478,7 @@ struct NewMachineView: View {
                                 Text("Takes only what it uses. You can raise it later, not lower it.")
                             }
                             // A file picked with "Choose Restore File…" is the user's own and is never deleted.
-                            if windows ? model.windowsSource == .microsoft : model.selected.map({ $0.file == nil }) == true {
+                            if windows ? model.windowsSource == .microsoft : ubuntu ? true : model.selected.map({ $0.file == nil }) == true {
                                 Toggle(isOn: $model.keepInstaller) {
                                     Text("Keep the installer")
                                     Text(model.keepNote)
@@ -454,14 +501,12 @@ struct NewMachineView: View {
             .controlSize(.large)
             .padding(.horizontal, 20).padding(.bottom, 20)
         }
-        .frame(width: 520)
+        .frame(width: 560)   // five system tiles side by side, each with room for "From Canonical"
         .fixedSize(horizontal: false, vertical: true)
     }
 
     private func attention(_ text: String, blocks: Bool) -> some View {
-        Label(text, systemImage: blocks ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
-            .font(.callout)
-            .foregroundStyle(blocks ? .red : .orange)
+        AttentionLabel(text: text, blocks: blocks)
     }
 
     private func isBlocked(_ disk: ResourcePlan.DiskStatus) -> Bool { if case .notEnoughDisk = disk { return true }; return false }
@@ -638,5 +683,25 @@ enum NewMachineFlow {
             return
         }
         library.install(InstallJob(name: name, title: machine.title, arguments: saved, placeholder: machine))
+    }
+}
+
+/// One line that needs attention, the same in every system's sheet. Only the symbol has the color: orange or red words
+/// are too faint to read on a light sheet.
+struct AttentionLabel: View {
+    let text: String
+    var blocks = false
+
+    var body: some View {
+        Label { Text(text) } icon: {
+            Image(systemName: blocks ? "xmark.octagon.fill" : "exclamationmark.triangle.fill").foregroundStyle(blocks ? .red : .orange)
+        }
+        .font(.callout)
+    }
+
+    /// Too little space, in the words ResourcePlan uses for the other systems.
+    static func space(need: Int64, free: Int64) -> AttentionLabel {
+        let missing = max(1, Int((Double(need - free) / 1e9).rounded(.up)))
+        return AttentionLabel(text: "Free at least \(missing) GB more to make it.", blocks: true)
     }
 }

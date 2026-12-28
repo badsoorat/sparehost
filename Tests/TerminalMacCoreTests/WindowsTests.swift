@@ -230,8 +230,16 @@ final class WindowsTests: XCTestCase {
     }
 
     func testAWindowsMachinesSettings() {
-        XCTAssertEqual(SettingsCatalog.machine(.windows).map(\.name), ["clipboard", "sound", "passwordless", "awake", "memory", "storage"])
-        XCTAssertTrue(SettingsCatalog.macOnly("unlocked").hasSuffix("A Windows machine has: awake, clipboard, memory, passwordless, sound, storage."))
+        XCTAssertEqual(SettingsCatalog.machine(.windows).map(\.name), ["clipboard", "sound", "microphone", "passwordless", "awake", "memory", "storage"])
+        XCTAssertTrue(SettingsCatalog.macOnly("unlocked").hasSuffix("A Windows machine has: awake, clipboard, memory, microphone, passwordless, sound, storage."))
+    }
+
+    func testTheMicrophoneIsOffUntilTurnedOn() throws {
+        let microphone = try SettingsCatalog.named("microphone", scope: .machine)
+        XCTAssertEqual(SettingsCatalog.kept(microphone, by: .windows).kind, .pref(key: "microphone", fallback: false))
+        for guest in [GuestOS.macOS, .ubuntu] { XCTAssertEqual(SettingsCatalog.kept(microphone, by: guest), microphone) }
+        let sound = try SettingsCatalog.named("sound", scope: .machine)
+        XCTAssertEqual(SettingsCatalog.kept(sound, by: .windows), sound)
     }
 
     // MARK: Sync clipboard
@@ -284,6 +292,27 @@ final class WindowsTests: XCTestCase {
         XCTAssertTrue(line(.firstStart).contains("answers.img") && !line(.firstStart).contains("ramfb"))
         var offline = machine; offline.network = false
         XCTAssertTrue(QEMUCommand(machine: offline, mode: .run, share: "s", control: "c", screen: "v", line: "l", clipboard: "p", sound: false).arguments.contains("-nic"))
+    }
+
+    func testTheMicrophone() {
+        let machine = Machine(name: "w", cpu: 4, memoryGiB: 6, diskGiB: 64, width: 1440, height: 900, os: .windows)
+        func arguments(_ microphone: QEMUCommand.Microphone, sound: Bool = true, mode: QEMUCommand.Mode = .run) -> [String] {
+            QEMUCommand(machine: machine, mode: mode, share: "s", control: "c", screen: "v", line: "l", clipboard: "p", sound: sound, microphone: microphone).arguments
+        }
+        let off = QEMUCommand(machine: machine, mode: .run, share: "s", control: "c", screen: "v", line: "l", clipboard: "p", sound: true).arguments
+        XCTAssertEqual(arguments(.off), off)
+        XCTAssertFalse(off.joined(separator: "|").contains("hda"))
+        // Everything else stays as it is, in the same order: Windows sees one new card, after all it knows.
+        func added(_ list: [String]) -> [String] {
+            let from = off.firstIndex(of: "-qmp")!, count = list.count - off.count
+            XCTAssertEqual(Array(list[..<from] + list[(from + count)...]), off)
+            return Array(list[from..<(from + count)])
+        }
+        XCTAssertEqual(added(arguments(.mac)), ["-device", "intel-hda,id=hda", "-device", "hda-micro,bus=hda.0,audiodev=sound"])
+        XCTAssertEqual(added(arguments(.silence)), ["-audiodev", "none,id=mic", "-device", "intel-hda,id=hda", "-device", "hda-micro,bus=hda.0,audiodev=mic"])
+        // No microphone without the sound, and none while Windows is being installed.
+        XCTAssertEqual(arguments(.mac, sound: false), arguments(.off, sound: false))
+        XCTAssertEqual(arguments(.mac, mode: .firstStart), arguments(.off, mode: .firstStart))
     }
 
     func testControlMessages() {

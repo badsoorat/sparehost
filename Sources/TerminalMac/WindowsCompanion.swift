@@ -155,9 +155,9 @@ enum WindowsCompanionSetup {
     private static func type(on runtime: WindowsRuntime, file: URL, line: WindowsLine) async throws {
         func rest(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
         func press(_ chord: String) async throws {
-            let codes = try WindowsDrive.keys(chord)
-            for code in codes { runtime.screen.key(code, down: true); await rest(0.03) }
-            for code in codes.reversed() { runtime.screen.key(code, down: false); await rest(0.03) }
+            let steps = KeyStrokes.chord(try WindowsDrive.keys(chord))
+            runtime.screen.press(steps)
+            await rest(0.03 * Double(steps.count))
         }
         func note() -> WindowsCompanionLine.Note { (try? Data(contentsOf: file, options: .mappedIfSafe)).map(WindowsCompanionLine.note(in:)) ?? .none }
         /// Waits for a note the test accepts; nil when the time is up.

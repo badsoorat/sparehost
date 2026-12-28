@@ -152,7 +152,7 @@ final class QEMUProcess: @unchecked Sendable {
     var onClipboard: ((Bool) -> Void)?
 
     /// `lock`: an open, locked runtime.lock; QEMU gets its own hold of it.
-    init(machine: Machine, directory: URL, mode: QEMUCommand.Mode, sound: Bool, lock: Int32) throws {
+    init(machine: Machine, directory: URL, mode: QEMUCommand.Mode, sound: Bool, microphone: QEMUCommand.Microphone = .off, lock: Int32) throws {
         self.directory = directory
         let engine = try WindowsEngine.folder()
         let short = "sparehost-" + UUID().uuidString.prefix(8)
@@ -166,7 +166,7 @@ final class QEMUProcess: @unchecked Sendable {
         try WindowsEngine.prepareFirmware(in: directory)
         try FileManager.default.createDirectory(at: sockets, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let command = QEMUCommand(machine: machine, mode: mode, share: engine.appendingPathComponent("share").path,
-                                  control: controlPath, screen: screenPath, line: linePath, clipboard: clipboardPath, sound: sound)
+                                  control: controlPath, screen: screenPath, line: linePath, clipboard: clipboardPath, sound: sound, microphone: microphone)
         process.executableURL = WindowsEngine.program
         process.arguments = command.arguments
         process.currentDirectoryURL = directory

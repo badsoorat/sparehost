@@ -63,6 +63,11 @@ public struct ResourcePlan: Equatable, Sendable {
     public static let windowsSizes = [11: Size(memoryGiB: 8, cores: 4)]
     public static let windowsMinimumMemoryGiB = 4, windowsMinimumCores = 2
     public static let windowsHeadroomGiB = 21, windowsComfortableGiB = 31
+    /// Ubuntu Desktop (1.5.0): what Canonical asks for (4 GB, 2 cores), and the room beside its download: the desktop
+    /// takes about 8 GB once it is added.
+    public static let ubuntuSizes = [24: Size(memoryGiB: 4, cores: 4)]
+    public static let ubuntuMinimumMemoryGiB = 4, ubuntuMinimumCores = 2
+    public static let ubuntuHeadroomGiB = 10, ubuntuComfortableGiB = 20
     public static let bytesPerGiB: Int64 = 1_073_741_824
     public static let bytesPerGB: Int64 = 1_000_000_000
 
@@ -130,6 +135,14 @@ public struct ResourcePlan: Equatable, Sendable {
                      minimumMemoryBytes: UInt64(windowsMinimumMemoryGiB) * UInt64(bytesPerGiB), minimumCores: windowsMinimumCores,
                      otherVMsMemoryGiB: otherVMsMemoryGiB, freeDiskBytes: freeDiskBytes, downloadBytes: downloadBytes,
                      sizes: windowsSizes, headroomGiB: windowsHeadroomGiB, comfortableGiB: windowsComfortableGiB)
+    }
+
+    /// The sizes for a new Ubuntu machine.
+    public static func ubuntu(hostMemoryBytes: UInt64, hostCores: Int, otherVMsMemoryGiB: Int, freeDiskBytes: Int64, downloadBytes: Int64) -> ResourcePlan {
+        ResourcePlan(hostMemoryBytes: hostMemoryBytes, hostCores: hostCores, major: 24,
+                     minimumMemoryBytes: UInt64(ubuntuMinimumMemoryGiB) * UInt64(bytesPerGiB), minimumCores: ubuntuMinimumCores,
+                     otherVMsMemoryGiB: otherVMsMemoryGiB, freeDiskBytes: freeDiskBytes, downloadBytes: downloadBytes,
+                     sizes: ubuntuSizes, headroomGiB: ubuntuHeadroomGiB, comfortableGiB: ubuntuComfortableGiB)
     }
 
     /// The one disk rule for a new virtual Mac, shared by the app's New Virtual Mac form and the command line's
@@ -229,7 +242,11 @@ public struct ResourcePlan: Equatable, Sendable {
     }
     /// What Sparehost would give it on this Mac, with nothing else running.
     public static func recommendedMemory(_ guest: GuestOS, major: Int?, hostMemoryBytes: UInt64) -> Int {
-        ResourcePlan(hostMemoryBytes: hostMemoryBytes, hostCores: 8, major: major ?? (guest == .windows ? 11 : 26), minimumMemoryBytes: UInt64(4 * bytesPerGiB),
+        if guest == .ubuntu {
+            return ResourcePlan(hostMemoryBytes: hostMemoryBytes, hostCores: 8, major: 24, minimumMemoryBytes: UInt64(4 * bytesPerGiB),
+                                minimumCores: 2, freeDiskBytes: 0, sizes: ubuntuSizes).memoryGiB
+        }
+        return ResourcePlan(hostMemoryBytes: hostMemoryBytes, hostCores: 8, major: major ?? (guest == .windows ? 11 : 26), minimumMemoryBytes: UInt64(4 * bytesPerGiB),
                      minimumCores: 2, freeDiskBytes: 0, sizes: guest == .windows ? windowsSizes : startingSizes).memoryGiB
     }
     /// Said when a size leaves this Mac little; nil when it leaves enough.

@@ -47,6 +47,7 @@ final class CLI {
         case "create" where tail.contains("--windows"): try await createWindows(tail)
         case "create" where tail.contains("--ios"): try await createIOS(tail)
         case "create" where tail.contains("--android"): try await createAndroid(tail)
+        case "create" where tail.contains("--ubuntu"): try await createUbuntu(tail)
         case "adb": try await adbCommand(tail)
         case "create":
             let args = try Arguments(tail, flags: ["offline", "standard", "fit"], options: ["ipsw", "cpus", "memory", "disk", "width", "height", "display-name"])
@@ -102,7 +103,7 @@ final class CLI {
             do {
                 // Raising its storage comes first, and can take a minute.
                 let storage = MachineStorage(directory: directory, guest: machine.guest)
-                while [.macOS, .windows].contains(machine.guest), process.isRunning, storage.isPending((try? store.load(name)) ?? machine) { try await Task.sleep(nanoseconds: 250_000_000) }
+                while [.macOS, .windows, .ubuntu].contains(machine.guest), process.isRunning, storage.isPending((try? store.load(name)) ?? machine) { try await Task.sleep(nanoseconds: 250_000_000) }
                 let reply = try await host(name, action: "status", timeout: 30)
                 if show { _ = try? await host(name, action: "show") }
                 if !quietStartup { try printJSON(reply.values) }
@@ -271,7 +272,7 @@ final class CLI {
         return true
     }
     static let help = """
-    sparehost (Sparehost) — separate macOS and Windows desktops, and phones, for computer-use agents
+    sparehost (Sparehost) — separate macOS, Windows and Ubuntu desktops, and phones, for computer-use agents
     Based on terminal-mac 0.2.0 by Govijr (MIT licence)
 
     up [NAME]                   Download, install, boot and open your virtual Mac
@@ -293,6 +294,11 @@ final class CLI {
       [--display-name NAME --memory 3 --disk 16]  (agree to Google's terms in the app first)
     adb NAME [ARGUMENTS…]       A running Android phone's adb path and device id as JSON;
                                 with arguments, runs adb on it (adb NAME shell input tap 10 20)
+    create NAME --ubuntu [--version 26.04]
+                                Install Ubuntu Desktop with no window, from Canonical's own disk
+      [--display-name NAME --cpus 4 --memory 4 --disk 64 --width 1440 --height 900]
+      [--image PATH]            Use a cloud image (.img) you already have
+      [--keep-installer]        Keep the downloaded disk for the next one
     create NAME --windows --iso PATH | --iso-url URL
                                 Install Windows 11 for Arm64 with no window (your own licence);
       [--sha256 HASH]           the disc is Microsoft's, from their Windows 11 Arm64 download page
@@ -306,7 +312,7 @@ final class CLI {
     show|hide [NAME]             Show or hide the native VM window
     status|pause|resume [NAME]   Manage the VM
     stop [NAME] [--force]        Request guest shutdown (or immediately power off)
-    ls                          List VMs as JSON, each with its os (macos, windows, ios or android)
+    ls                          List VMs as JSON, each with its os (macos, windows, ios, android, ubuntu)
     doctor                      Check host support and bundled guest tools
 
     action [NAME] status
@@ -323,8 +329,9 @@ final class CLI {
     set NAME SETTING on|off     A virtual Mac's: clipboard, sound, microphone, camera, passwordless, unlocked, awake;
                                 screen sharp|standard (while it's off); while it runs: mute (its microphone, live)
                                 and share-camera (this Mac's camera, live).
-                                A Windows machine has clipboard, sound, passwordless and awake
-                                An Android phone has clipboard (text) and sound
+                                A Windows machine has clipboard, sound, microphone, passwordless and awake
+                                An Ubuntu machine has clipboard, sound, microphone, passwordless and awake
+                                An Android phone has clipboard (text), sound, microphone and camera
     set NAME memory GB          A desktop's or an Android phone's memory, such as 8; applies the next time it starts
     set NAME storage GB         A machine's storage, such as 96: only up, and its files stay. Applies the next time
                                 it starts. An Android phone's can go up once

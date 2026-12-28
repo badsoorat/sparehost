@@ -9,10 +9,13 @@
 # QEMU is free software under the GPL, version 2, and runs as a program of its own beside Sparehost (MIT): the two talk
 # over a socket. Whoever gives this QEMU to others must give its source too, so this script also packs the exact source it
 # built from (source.tar, next to the folder it prints); release.sh publishes it with every release.
+#
+# Our changes: keyboard-queue.patch (a longer keyboard queue, so nothing typed is lost while Windows is busy) and
+# coreaudio-input.patch (this Mac's microphone; QEMU's own sound for the Mac can only play).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 VERSION=11.1.4
-REVISION=3        # raise it when anything here changes what is built
+REVISION=4        # raise it when anything here changes what is built
 MACOS=14.0        # the oldest macOS Sparehost runs on
 VENDOR="${WORK:-$HOME/Library/Caches/sparehost-build}/vendor/qemu-$VERSION-$REVISION"
 OUT="$VENDOR/out"
@@ -62,22 +65,29 @@ export MACOSX_DEPLOYMENT_TARGET="$MACOS"
 J=$(sysctl -n hw.ncpu)
 unpack() { rm -rf "$B/$1"; mkdir -p "$B/$1"; tar -xf "$SRC/$2" -C "$B/$1" --strip-components 1; }
 failed() { say "Building $1 failed ($B/$1.log):"; tail -30 "$B/$1.log" >&2; exit 1; }
+# no_weak_imports: stops here when a library uses a function that only a newer macOS than $MACOS has; it would crash there.
+# QEMU itself does use some, and checks for them first.
 mesonbuild() {   # name, then extra meson options
   local n="$1"; shift
   say "Building $n…"
-  (cd "$B/$n" && meson setup _b --prefix="$P" --libdir=lib --buildtype=release --default-library=shared "$@" \
+  (cd "$B/$n" && export LDFLAGS="-Wl,-no_weak_imports" && meson setup _b --prefix="$P" --libdir=lib --buildtype=release --default-library=shared "$@" \
      && meson compile -C _b -j "$J" && meson install -C _b) >"$B/$n.log" 2>&1 || failed "$n"
 }
 rm -rf "$P"
 unpack pkgconf pkgconf-3.0.11.tar.xz; mesonbuild pkgconf; ln -sf pkgconf "$P/bin/pkg-config"
 unpack glib glib-2.90.2.tar.xz
+# pipe2 is new in macOS 27. Built with Xcode 27, glib would use it without checking, and QEMU crashed as it started on every
+# older macOS (2026-12-29). Not looked for, glib uses pipe, as it always did here.
+sed -i '' "/^ *'pipe2',\$/d" "$B/glib/meson.build"
 mesonbuild glib -Dtests=false -Dintrospection=disabled -Dnls=disabled -Dman-pages=disabled -Ddocumentation=false \
   -Dsysprof=disabled -Dlibmount=disabled -Dselinux=disabled -Dxattr=false
 unpack pixman pixman-0.46.4.tar.xz; mesonbuild pixman -Dtests=disabled -Ddemos=disabled -Dgtk=disabled -Dlibpng=disabled
 unpack libslirp libslirp-v4.9.8.tar.gz; mesonbuild libslirp
 unpack qemu qemu-11.1.4.tar.xz
-# Our one change: a longer keyboard queue, so nothing typed is lost while Windows is busy.
-(cd "$B/qemu" && patch -p1 --silent < "$HERE/keyboard-queue.patch") || { say "keyboard-queue.patch doesn't fit this QEMU."; exit 1; }
+# Our two changes (see the top).
+for change in keyboard-queue.patch coreaudio-input.patch; do
+  (cd "$B/qemu" && patch -p1 --silent < "$HERE/$change") || { say "$change doesn't fit this QEMU."; exit 1; }
+done
 say "Building QEMU $VERSION…"
 # Only what a Windows on Arm virtual machine uses: Apple's hypervisor, the network, the screen socket, sound.
 (cd "$B/qemu" && ./configure --prefix="$P" --python="$B/tools/bin/python3" --target-list=aarch64-softmmu \
@@ -148,11 +158,12 @@ done
 S="$B/source/Sparehost-qemu-$VERSION-$REVISION-source"; rm -rf "$B/source"; mkdir -p "$S/glib-subprojects"
 for n in qemu-11.1.4.tar.xz glib-2.90.2.tar.xz pixman-0.46.4.tar.xz libslirp-v4.9.8.tar.gz; do cp "$SRC/$n" "$S/"; done
 cp "$B"/glib/subprojects/packagecache/* "$S/glib-subprojects/"
-cp "$HERE/build-qemu.sh" "$HERE/keyboard-queue.patch" "$S/"
+cp "$HERE/build-qemu.sh" "$HERE/keyboard-queue.patch" "$HERE/coreaudio-input.patch" "$S/"
 cat > "$S/README.txt" <<TXT
 The source of the QEMU inside Sparehost (Contents/Helpers/qemu), exactly as it was built, with the libraries it uses.
-build-qemu.sh, here, is the script that built it. QEMU is under the GNU GPL, version 2. One thing in it was
-changed, on 2026-12-17: keyboard-queue.patch, here, makes the virtual keyboard's queue longer.
+build-qemu.sh, here, is the script that built it. QEMU is under the GNU GPL, version 2. Two things in it were
+changed, with the patches here: keyboard-queue.patch, on 2026-12-17, makes the virtual keyboard's queue longer;
+coreaudio-input.patch, on 2026-12-29, lets a virtual machine hear the Mac's microphone.
 TXT
 # No owner in it: tar writes the user name of the Mac it runs on, and this file is public.
 tar --uid 0 --gid 0 --uname "" --gname "" -cf "$VENDOR/source.tar" -C "$B/source" "${S##*/}"

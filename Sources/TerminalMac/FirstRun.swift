@@ -17,6 +17,9 @@ extension CLI {
             throw Failure("“\(name)” is an iPhone or iPad: sparehost start \(name) runs it.")
         }
         if existing?.isAndroid == true { throw Failure("“\(name)” is an Android phone: sparehost start \(name) runs it.") }
+        if existing?.isUbuntu == true {
+            throw Failure("“\(name)” is an Ubuntu machine: sparehost start \(name) runs it" + (existing?.installed == true ? "." : ", once sparehost create \(name) --ubuntu has installed it."))
+        }
         guard existing?.isWindows != true else {
             throw Failure("“\(name)” is a Windows machine: sparehost start \(name) runs it" + (existing?.installed == true ? "." : ", once sparehost create \(name) --windows --iso PATH has installed it."))
         }

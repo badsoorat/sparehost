@@ -1,11 +1,11 @@
 ---
 name: sparehost
-description: Operate a separate virtual machine, macOS, Windows 11 or an Android phone, with screenshots, clicks, typing and shortcuts, without touching the user's own desktop. Use when a task needs a real macOS or Windows GUI, or an Android phone — testing an app, using a website or desktop app, or any computer-use task the user wants sandboxed.
+description: Operate a separate virtual machine, macOS, Windows 11, Ubuntu or an Android phone, with screenshots, clicks, typing and shortcuts, without touching the user's own desktop. Use when a task needs a real macOS, Windows or Ubuntu GUI, or an Android phone — testing an app, using a website or desktop app, or any computer-use task the user wants sandboxed.
 ---
 
 # Sparehost
 
-`sparehost` runs real macOS and Windows 11 (Arm) guests on Apple silicon. Sparehost takes its screenshots and sends its clicks and keys itself (a helper inside the guest steps in when needed), so everything you do happens in the VM. It never controls the user's own desktop.
+`sparehost` runs real macOS, Windows 11 (Arm) and Ubuntu guests on Apple silicon. Sparehost takes its screenshots and sends its clicks and keys itself (a helper inside the guest steps in when needed), so everything you do happens in the VM. It never controls the user's own desktop.
 
 ## Prefer the MCP tools
 
@@ -25,7 +25,7 @@ Opening an app: `key cmd+space`, `type "Safari"`, `key return`. Prefer keyboard 
 - Keys: `win`, `win+r`, `win+e`, `ctrl+c`, `alt+f4`, `ctrl+alt+delete`. Opening an app: `key win`, `type "Notepad"`, `key return`.
 - `type` takes what a US keyboard can type; anything else is refused before a key is pressed. After a long text, check it in a screenshot: with Windows at full load a letter can go missing. `scroll` is up and down only.
 - Its screen keeps one size (`sparehost ls`), and screenshots are in its pixels. There is no login screen unless the user sets a password. It never sleeps, and Windows downloads updates but installs them only when someone presses Install in Windows Update.
-- Its Sparehost settings are `clipboard`, `sound`, `passwordless`, `awake`, `memory` and `storage`. After a raise, Windows adds the room to drive C itself, a moment after its desktop is up; if Sparehost Companion was never there, Sparehost adds it then (see `awake` below: don't click or type there meanwhile). `passwordless` and `awake` change Windows itself while it runs, through Sparehost Companion. A Windows made with 1.2.0 doesn't have it: the first `sparehost set NAME awake on` (or `clipboard on`) adds it (about a minute; it types in Windows' Run box and answers Windows' question with Yes, so don't click or type there meanwhile, and Windows must be at its desktop). `passwordless off` needs a new password, which the user types. `setup`, `view`, `display`, the microphone and the camera are for virtual Macs.
+- Its Sparehost settings are `clipboard`, `sound`, `microphone`, `passwordless`, `awake`, `memory` and `storage`. `microphone on` lets Windows hear the user's own microphone from its next start: ask first. After a raise, Windows adds the room to drive C itself, a moment after its desktop is up; if Sparehost Companion was never there, Sparehost adds it then (see `awake` below: don't click or type there meanwhile). `passwordless` and `awake` change Windows itself while it runs, through Sparehost Companion. A Windows made with 1.2.0 doesn't have it: the first `sparehost set NAME awake on` (or `clipboard on`) adds it (about a minute; it types in Windows' Run box and answers Windows' question with Yes, so don't click or type there meanwhile, and Windows must be at its desktop). `passwordless off` needs a new password, which the user types. `setup`, `view`, `display` and the camera are for virtual Macs.
 - `clipboard on` shares the clipboard with Windows both ways: text, formatted text, pictures, files and folders. It is the user's own clipboard on the Mac, so ask before turning it on, and before pasting what they copied.
 - It doesn't count toward Apple's two running virtual Macs.
 
@@ -36,6 +36,25 @@ sparehost start NAME                                          # then action NAME
 
 The disc is Microsoft's, for Arm64, from their Windows 11 Arm64 download page; the user needs their own licence. Ask before creating one: it takes about 32 GB and about half an hour after the download. With no disc at hand, ask the user to use New Virtual Machine in Sparehost, which opens Microsoft's page.
 
+## An Ubuntu machine
+
+`sparehost ls` shows `ubuntu`. It is Ubuntu Desktop (26.04 or 24.04 LTS) from Canonical. The same tools and commands work; what differs:
+
+- Shortcuts are Ubuntu's: `ctrl+alt+t` opens a terminal, `cmd` is the Super key (Activities: press it, type an app's name, `return`), copy and paste are `ctrl+c` and `ctrl+v` (`ctrl+shift+c` and `ctrl+shift+v` in a terminal).
+- It signs in by itself, has no password and stays awake. `sudo` asks for nothing while it is passwordless.
+- Its screen keeps one size (`sparehost ls`), and screenshots are in its pixels.
+- Its Sparehost settings are `clipboard`, `passwordless`, `awake`, `sound`, `microphone`, `memory` and `storage`. `clipboard`, `passwordless` and `awake` change it while it runs; the others apply at its next start. `passwordless off` needs a password typed, which only the user does.
+- `clipboard on` shares copied text and pictures both ways, not files. It is the user's own clipboard on the Mac, so ask before turning it on, and before pasting what they copied.
+- `type` takes only what a US keyboard can type (no é, no emoji); it is refused at once, before any key. `key super` (or `cmd`, `win`) is the Super key.
+- It doesn't count toward Apple's two running virtual Macs.
+
+```bash
+sparehost create NAME --ubuntu [--version 26.04]   # downloads about 3 GB from Canonical and installs with no window (about ten minutes), then shuts it down
+sparehost start NAME
+```
+
+Ask before creating one: it takes about 12 GB.
+
 ## An Android phone
 
 `sparehost ls` shows `android`. It is Google's Android Emulator with Google Play. The same tools work; what differs:
@@ -43,7 +62,7 @@ The disc is Microsoft's, for Arm64, from their Windows 11 Arm64 download page; t
 - `click` taps, `drag` swipes, `scroll` drags the page. Keys: `home`, `back`, `recents`, `lock`, `return`, `delete`. Screenshots are in the phone's own pixels.
 - `type` goes into the field with the cursor: tap it first. Letters outside a US keyboard, and texts over 1000 letters, go through the phone's clipboard.
 - It has no lock screen and its screen stays on. It keeps its apps and sign-ins when it stops.
-- Its settings are `clipboard`, `sound`, `memory` and `storage`; the last three apply at its next start.
+- Its settings are `clipboard`, `sound`, `microphone`, `camera`, `memory` and `storage`; all but `clipboard` apply at its next start. `microphone on` and `camera on` let the phone use the user's own microphone and camera: ask first.
 - `sparehost set NAME storage 24` gives it more storage and keeps its files. It works once per phone and can't be undone after the next start, so ask first. Storage never goes down.
 - `clipboard on` shares copied text and links with the phone both ways, not pictures or files. It is the user's own clipboard on the Mac, so ask before turning it on, and before pasting what they copied.
 - It doesn't count toward Apple's two running virtual Macs.

@@ -58,14 +58,13 @@ struct StoppedView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    @ViewBuilder private func primary(_ title: String) -> some View {
-        if #available(macOS 26.0, *) {
-            Button(title, action: model.action).buttonStyle(.glassProminent).controlSize(.extraLarge)
-                .keyboardShortcut(.defaultAction)
-        } else {
-            Button(title, action: model.action).buttonStyle(.borderedProminent).controlSize(.large)
-                .keyboardShortcut(.defaultAction)
-        }
+    /// The standard main button, not a glass one: glass is for the controls floating above the content, and a glass Start
+    /// goes so pale in a window behind others that it looks switched off.
+    private func primary(_ title: String) -> some View {
+        var size = ControlSize.large
+        if #available(macOS 26.0, *) { size = .extraLarge }
+        return Button(title, action: model.action).buttonStyle(.borderedProminent).controlSize(size)
+            .keyboardShortcut(.defaultAction)
     }
 }
 
@@ -153,6 +152,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         toolbar.autosavesConfiguration = true
         window.toolbarStyle = bar.style == "compact" ? .unifiedCompact : .unified
         window.toolbar = toolbar
+        window.contentMinSize = NSSize(width: 480, height: 320)   // as after the phone look (IOSWindow.swift): Home stays usable
         window.setContentSize(size)
         window.center()
         observer = NotificationCenter.default.addObserver(forName: MachineLibrary.changed, object: nil, queue: .main) { [weak self] _ in
@@ -282,13 +282,13 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         if let window, window.backgroundColor == .clear { applyPhoneWindow(library.phones[name], view: library.phones[name]?.view, fullScreen: inFullScreen) }
     }
 
-    /// The buttons act on a virtual Mac: they hide on Home, and a Windows machine or an Android phone has only Sync clipboard.
+    /// The buttons act on a virtual Mac: they hide on Home, and a Windows or Ubuntu machine or an Android phone has only Sync clipboard.
     private func refreshVMButtons() {
         guard #available(macOS 15.0, *) else { return }
         let vmItems = Set(bar.trailingItemIdentifiers).subtracting([.space, .flexibleSpace])
         for item in window?.toolbar?.items ?? [] where vmItems.contains(item.itemIdentifier) {
             item.isHidden = onHome || library.phones[selected] is IOSRuntime
-                || ((library.isWindows(selected) || library.phones[selected] is AndroidRuntime) && item.itemIdentifier != WindowToolbar.clipboardItemID)
+                || ((library.isWindows(selected) || library.machine(selected)?.isUbuntu == true || library.phones[selected] is AndroidRuntime) && item.itemIdentifier != WindowToolbar.clipboardItemID)
         }
         for item in window?.toolbar?.items ?? [] where item.itemIdentifier == Self.newItemID { item.isHidden = !onHome }
     }
@@ -502,6 +502,10 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     private func toggle(for runtime: MachineRuntime) -> ClipboardToggle? {
         guard let sync = runtime.clipboard else { return nil }
+        // Ubuntu's own helper starts with its desktop: there is nothing for Sparehost to open.
+        if runtime.machine.isUbuntu {
+            return ClipboardToggle(isOn: { sync.on }, set: { sync.setOn($0) }, guestThere: { sync.otherSideThere }, mayOpen: { false }, system: .ubuntu)
+        }
         let exchange = runtime.exchange
         return ClipboardToggle(isOn: { sync.on }, set: { sync.setOn($0) }, guestThere: { sync.otherSideThere },
                                // Opens Sparehost Companion, or waits for an older one to update itself (build 7: the direct line).
@@ -533,7 +537,8 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     /// Mute microphone (1.1.4.1): nil when it started without a microphone (the button dims).
     private func micToggle(for runtime: MachineRuntime) -> MicToggle? {
-        guard runtime.hasMicrophone else { return nil }
+        // Muting goes through Sparehost Companion, which only a virtual Mac has: none for Ubuntu (button and menu item dim).
+        guard runtime.hasMicrophone, !runtime.machine.isUbuntu else { return nil }
         return MicToggle(isMuted: { [weak runtime] in runtime?.micMuted ?? false },
                          set: { [weak runtime] muted, done in
                              guard let runtime else { done("It has stopped."); return }
@@ -546,6 +551,8 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     /// Share camera (1.1.5). Until its camera is set up, the button opens its settings instead, where Set Up Camera is.
     private func cameraToggle(for runtime: MachineRuntime) -> CameraToggle? {
+        // Ubuntu has no camera yet.
+        if runtime.machine.isUbuntu { return nil }
         let name = runtime.name
         return CameraToggle(isOn: { [weak runtime] in runtime?.camera?.share ?? false },
                             set: { [weak runtime] on, done in
@@ -667,6 +674,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
             : "macOS doesn't answer Shut Down while it's being set up or while it's asking something. Answer it in the window, or turn it off. Turning it off loses anything unsaved inside it."
         alert.addButton(withTitle: "Keep Waiting")
         alert.addButton(withTitle: "Turn Off")
+        alert.buttons.last?.hasDestructiveAction = true
         slowStopSheet = alert
         stderr("\(name): shutdown is slow, asked the user")
         alert.beginSheetModal(for: window) { [weak self] response in
@@ -688,6 +696,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
         alert.informativeText = "It may still be starting or paused. Turning it off loses anything unsaved inside it.\n(\(error.localizedDescription))"
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Turn Off")
+        alert.buttons.last?.hasDestructiveAction = true
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertSecondButtonReturn else {
                 self?.closeWhenStopped = false   // the close was cancelled with it
@@ -766,7 +775,7 @@ final class MachineWindowController: NSWindowController, NSWindowDelegate, NSToo
             item.label = "New Virtual Machine"
             item.paletteLabel = "New Virtual Machine"
             item.toolTip = "Make a new virtual machine"
-            item.isBordered = false
+            item.isBordered = true   // a toolbar button like the others: macOS 26 gives it the same glass
             item.target = self
             item.action = #selector(newPicked(_:))
             if #available(macOS 15.0, *) { item.isHidden = !onHome }

@@ -32,6 +32,12 @@ final class AgentServer {
     Android's own keys. If Android or an app asks for an account, a password or a code, ask the user. `status` gives the \
     device's name for adb, for tools that drive Android phones.
     """
+    static let ubuntuInstructions = """
+    Controls a separate Ubuntu virtual machine (the GNOME desktop), not the user's own desktop. Call `screenshot` first; every \
+    x/y is a pixel in that screenshot (top-left origin). Take another screenshot after actions to check the result. The \
+    Super key is `cmd` (cmd alone opens Activities); shortcuts use ctrl (ctrl+c, ctrl+alt+t for a terminal). Typing uses a \
+    US keyboard. If Ubuntu asks for a password or an account, ask the user.
+    """
     static let windowsInstructions = """
     Controls a separate Windows 11 virtual machine, not the user's own desktop. Call `screenshot` first; every \
     x/y is a pixel in that screenshot (top-left origin), which equals the Windows screen's pixels. \
@@ -39,7 +45,8 @@ final class AgentServer {
     shortcuts use ctrl (ctrl+c). Scrolling is up and down only. If Windows asks for a password, \
     a licence or a permission, ask the user to handle it.
     """
-    private var isWindows: Bool { (try? store.load(name))?.guest != .macOS && (try? store.load(name)) != nil }
+    private var isWindows: Bool { (try? store.load(name)).map { $0.guest != .macOS && $0.guest != .ubuntu } ?? false }
+    private var isUbuntu: Bool { (try? store.load(name))?.isUbuntu == true }
     private var isIOS: Bool { (try? store.load(name))?.isIOS == true }
     private var isAndroid: Bool { (try? store.load(name))?.isAndroid == true }
 
@@ -82,7 +89,7 @@ final class AgentServer {
                     "protocolVersion": params["protocolVersion"] as? String ?? "2025-06-18",
                     "capabilities": ["tools": [:]],
                     "serverInfo": ["name": "sparehost", "version": sparehostVersion],
-                    "instructions": isIOS ? Self.iosInstructions : isAndroid ? Self.androidInstructions : isWindows ? Self.windowsInstructions : Self.instructions]])
+                    "instructions": isIOS ? Self.iosInstructions : isAndroid ? Self.androidInstructions : isUbuntu ? Self.ubuntuInstructions : isWindows ? Self.windowsInstructions : Self.instructions]])
             case "ping": send(["jsonrpc": "2.0", "id": id, "result": [:]])
             case "tools/list": send(["jsonrpc": "2.0", "id": id, "result": ["tools": Self.tools]])
             case "tools/call":
@@ -179,7 +186,7 @@ final class AgentServer {
         guard CLI.isRunning(directory) else { throw Failure("VM '\(name)' is stopped. Ask the user to run: sparehost start \(name)") }
     }
     private func explain(_ error: Error) -> String {
-        if let timeout = error as? MailboxTimeout, !timeout.pickedUp, !isWindows {
+        if let timeout = error as? MailboxTimeout, !timeout.pickedUp, !isWindows, !isUbuntu {
             return "The virtual Mac has no logged-in session (it is probably at its login screen) or its guest helper is not running. Ask the user to sign in to the VM, for example with `terminal-mac view \(name)` and Ctrl+O."
         }
         return error.localizedDescription

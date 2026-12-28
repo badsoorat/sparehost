@@ -108,6 +108,24 @@ final class AndroidRuntime: PhoneRuntime {
 
     // MARK: Start
 
+    /// Its Microphone or Camera setting, by the setting's name.
+    static func isOn(_ setting: String, _ name: String) -> Bool {
+        guard let found = try? SettingsCatalog.named(setting, scope: .machine), case .pref(let key, let fallback) = SettingsCatalog.kept(found, by: .android).kind else { return false }
+        return SparehostPrefs.bool(vm: name, key, default: fallback)
+    }
+    /// The microphone is only used with the sound on.
+    static func wantsMicrophone(_ name: String) -> Bool { SparehostPrefs.bool(vm: name, "sound", default: true) && isOn("microphone", name) }
+
+    /// This start's sound, microphone and camera. The last two only once macOS has said yes: the emulator reaching for them without
+    /// it would bring macOS's question up later, with nobody there. The phone then starts without them.
+    private func media() -> AndroidEmulator.Media {
+        let microphone = Self.wantsMicrophone(name), camera = Self.isOn("camera", name)
+        let hears = microphone && MicrophoneAccess.state == .allowed, sees = camera && CameraAccess.state == .allowed
+        if microphone, !hears { log("Android: macOS doesn't let Sparehost use the microphone, so the phone starts without it.") }
+        if camera, !sees { log("Android: macOS doesn't let Sparehost use the camera, so the phone starts without it.") }
+        return AndroidEmulator.media(sound: SparehostPrefs.bool(vm: name, "sound", default: true), microphone: hears, camera: sees)
+    }
+
     func start() async throws {
         loop = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled {
@@ -172,10 +190,12 @@ final class AndroidRuntime: PhoneRuntime {
         self.control = control
         folder.keep(port: port)
         try folder.pointer(api: machine.osBuild ?? "")
+        let media = media()   // read once, so the file and the arguments say the same
+        changes.merge(media.config) { $1 }
         try AndroidEmulator.changing(config, changes)
             .write(to: folder.config, atomically: true, encoding: .utf8)
         await AndroidSDK.startServer()
-        try launch(folder)
+        try launch(folder, media)
         log("Android: starting \(device.name) on \(machine.versionTitle ?? "Android") as \(serial).")
         // Up to four minutes: a first start prepares its storage and apps.
         let limit = Date().addingTimeInterval(240)
@@ -202,13 +222,12 @@ final class AndroidRuntime: PhoneRuntime {
         Task { @MainActor in await folder.joinStorage(serial, log: log) }
     }
 
-    private func launch(_ folder: AndroidFolder) throws {
+    private func launch(_ folder: AndroidFolder, _ media: AndroidEmulator.Media) throws {
         let p = Process()
         p.executableURL = AndroidSDK.emulator
-        var arguments = ["-avd", AndroidEmulator.avd, "-ports", "\(port),\(port + 1)", "-no-window", "-no-snapshot", "-gpu", "host",
+        let arguments = ["-avd", AndroidEmulator.avd, "-ports", "\(port),\(port + 1)", "-no-window", "-no-snapshot", "-gpu", "host",
                          "-grpc", String(control), "-grpc-use-token", "-no-metrics", "-no-location-ui", "-crash-report-mode", "never"]
-        if !SparehostPrefs.bool(vm: name, "sound", default: true) { arguments.append("-no-audio") }
-        p.arguments = arguments + folder.addedArguments
+        p.arguments = arguments + media.arguments + folder.addedArguments
         var env = AndroidSDK.environment()
         env["ANDROID_AVD_HOME"] = folder.home.path
         p.environment = env

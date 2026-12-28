@@ -27,8 +27,8 @@ It isn't in this repo or in the app. Sparehost is not made by, or affiliated wit
 ## QEMU
 
 Windows machines run on [QEMU](https://www.qemu.org) 11.1.4, under the GNU General Public License, version 2. It is a separate
-program inside the app (`Contents/Helpers/qemu`), built from its own source by `qemu/build-qemu.sh` with one small
-change (`qemu/keyboard-queue.patch`: a longer keyboard queue), and with the libraries it uses (GLib, pixman and others, under the LGPL and other licences) and the UEFI firmware it comes with (EDK II,
+program inside the app (`Contents/Helpers/qemu`), built from its own source by `qemu/build-qemu.sh` with two
+changes (`qemu/keyboard-queue.patch`: a longer keyboard queue; `qemu/coreaudio-input.patch`: this Mac's microphone), and with the libraries it uses (GLib, pixman and others, under the LGPL and other licences) and the UEFI firmware it comes with (EDK II,
 BSD licence). The licences are in the app, in `Contents/Resources/Licenses`. **The exact source** of all of it is in every
 Sparehost release as `Sparehost-VERSION-qemu-source.tar`. Sparehost's own code stays under the MIT licence.
 

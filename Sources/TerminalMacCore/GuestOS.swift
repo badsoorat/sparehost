@@ -1,7 +1,8 @@
 import Foundation
 
 /// What a virtual machine runs. macOS runs on Apple's Virtualization framework; Windows 11 (Arm) runs on QEMU, a program
-/// inside the app (1.2.0). A machine.json from before 1.2.0 says nothing, which means macOS.
+/// inside the app (1.2.0); Ubuntu runs on Apple's framework too (1.5.0). A machine.json from before 1.2.0 says nothing,
+/// which means macOS.
 public enum GuestOS: String, Codable, Equatable, Sendable {
     case macOS = "macos"
     case windows
@@ -9,6 +10,8 @@ public enum GuestOS: String, Codable, Equatable, Sendable {
     case ios
     /// An Android phone on Google's own Android Emulator (update 12), with Google Play.
     case android
+    /// Ubuntu Desktop for Arm64 (1.5.0), on Apple's Virtualization framework like macOS, from Canonical's ready-made disk.
+    case ubuntu
 }
 
 extension Machine {
@@ -16,6 +19,7 @@ extension Machine {
     public var isWindows: Bool { guest == .windows }
     public var isIOS: Bool { guest == .ios }
     public var isAndroid: Bool { guest == .android }
+    public var isUbuntu: Bool { guest == .ubuntu }
     /// A phone or tablet: its screen is a phone's, and it has no pointer.
     public var isPhone: Bool { isIOS || isAndroid }
 }

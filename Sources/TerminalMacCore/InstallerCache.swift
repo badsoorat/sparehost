@@ -1,6 +1,7 @@
 import Foundation
 
-/// The installers Sparehost downloaded, in `<root>/cache`: macOS (Apple restore images) and, since 1.2.0, Windows discs.
+/// The installers Sparehost downloaded, in `<root>/cache`: macOS (Apple restore images), since 1.2.0 Windows discs, and
+/// since 1.5.0 Canonical's ready-made Ubuntu disks.
 /// The user chooses whether to keep a downloaded installer or delete it from the app: `up` deletes the installer once macOS is installed unless `--keep-installer`, and
 /// Settings ▸ General lists what is kept (or half downloaded) with a Delete button. A file the user picked with
 /// "Choose Restore File…" lives elsewhere and is never listed or deleted.
@@ -19,9 +20,12 @@ public struct InstallerCache {
         /// "macOS Tahoe", from the build number.
         public var title: String {
             if isWindows { return WindowsName.title }
+            if isUbuntu { return UbuntuName.full(version: String(build.prefix { $0 != "-" })) }
             return InstallerCache.major(forBuild: build).map(MacOSName.title(major:)) ?? "macOS"
         }
         public var isWindows: Bool { file.pathExtension == "iso" }
+        /// Canonical's ready-made disk, as it was downloaded ("Ubuntu-26.04-7fd0f52ad740.qcow2").
+        public var isUbuntu: Bool { file.pathExtension == "qcow2" }
     }
 
     public let folder: URL
@@ -29,6 +33,7 @@ public struct InstallerCache {
 
     public static func fileName(build: String) -> String { "macOS-\(build).ipsw" }
     public static func discName(_ name: String) -> String { "Windows-\(name).iso" }
+    public static func ubuntuName(_ name: String) -> String { "Ubuntu-\(name).qcow2" }
 
     /// The macOS major version a build number belongs to: 21A… is macOS 12, 24… is 15, 25… is 26 (Tahoe), and from
     /// Tahoe on the major version is the build's number plus one. Nil for anything that isn't a macOS build number.
@@ -48,7 +53,7 @@ public struct InstallerCache {
         guard let names = try? fm.contentsOfDirectory(atPath: folder.path) else { return [] }
         var files = Set<String>()
         for name in names {
-            for (prefix, kind) in [("macOS-", ".ipsw"), ("Windows-", ".iso")] {
+            for (prefix, kind) in [("macOS-", ".ipsw"), ("Windows-", ".iso"), ("Ubuntu-", ".qcow2")] {
                 for suffix in [kind, kind + ".part", kind + ".resume"] where name.hasPrefix(prefix) && name.hasSuffix(suffix) {
                     let build = String(name.dropFirst(prefix.count).dropLast(suffix.count))
                     if build.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil { files.insert(prefix + build + kind) }

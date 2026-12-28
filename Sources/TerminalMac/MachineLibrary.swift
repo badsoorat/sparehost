@@ -76,8 +76,8 @@ final class MachineLibrary {
     private(set) var isApp = false
     private(set) var machines: [Machine] = []
     private(set) var runtimes: [String: MachineRuntime] = [:]
-    /// Windows machines running here, on QEMU (WindowsMachine.swift). `runtimes` stays macOS only: Apple's limit of two, the
-    /// microphone and the camera are about those.
+    /// Windows machines running here, on QEMU (WindowsMachine.swift). `runtimes` holds what runs on Apple's framework: virtual
+    /// Macs and, since 1.5.0, Ubuntu machines. Apple's limit of two and the camera are about the virtual Macs among them.
     private(set) var windows: [String: WindowsRuntime] = [:]
     /// iPhones and iPads running here, from Xcode's simulator (IOSMachine.swift, update 10).
     private(set) var phones: [String: any PhoneRuntime] = [:]
@@ -140,7 +140,7 @@ final class MachineLibrary {
     }
 
     /// Virtual Macs on, here or in another Sparehost process: Apple counts them all (Windows machines not).
-    var onCount: Int { runtimes.count + elsewhere.subtracting(runtimes.keys).filter { !notMac($0) }.count }
+    var onCount: Int { runtimes.values.filter { $0.machine.guest == .macOS }.count + elsewhere.subtracting(runtimes.keys).filter { !notMac($0) }.count }
     /// Setups running now: installing macOS runs a virtual Mac, so each counts toward Apple's two.
     var settingUpCount: Int { installs.values.filter { $0.isRunning && !$0.notMac }.count }
     /// Starts asked for but not running yet (SparehostApp.start runs them a moment later): each holds a place already.
@@ -320,7 +320,7 @@ final class MachineLibrary {
         startThumbnailTimer()
         // A first picture once it has had time to start up.
         Task { @MainActor [weak self] in try? await Task.sleep(nanoseconds: 20_000_000_000); self?.captureThumbnail(name) }
-        learnVersion(name, runtime: runtime)
+        if machine.guest == .macOS { learnVersion(name, runtime: runtime) }
     }
 
     private func startWindows(_ name: String) async throws {
@@ -328,6 +328,12 @@ final class MachineLibrary {
         if elsewhere.contains(name) { throw Failure("“\(title(name))” is already running in another Sparehost window.") }
         let machine = try store.load(name)
         guard machine.installed else { throw Failure("“\(title(name))” isn't set up yet.") }
+        // As for a virtual Mac: macOS asks about the microphone once, before the first Windows that uses it starts. Whatever the
+        // answer, Windows starts; without a yes it goes without it.
+        if WindowsRuntime.wantsMicrophone(name), !WindowsRuntime.testSilence {
+            await MicrophoneAccess.settle()
+            guard windows[name] == nil else { return }   // started a second time while macOS was asking
+        }
         let directory = try store.directory(name)
         let runtime = try await WindowsRuntime(machine: raised(machine, directory), directory: directory, log: VMLog.writer(for: directory, inApp: isApp))
         runtime.onStop = { [weak self] runtime, error in self?.didStop(runtime, error) }
@@ -380,6 +386,11 @@ final class MachineLibrary {
         if elsewhere.contains(name) { throw Failure("“\(title(name))” is already running in another Sparehost window.") }
         let machine = try store.load(name)
         guard machine.installed else { throw Failure("“\(title(name))” isn't set up yet.") }
+        // As for a virtual Mac: macOS asks about the microphone and the camera once, before the first phone that uses them starts.
+        // Whatever the answer, the phone starts; without a yes it goes without them.
+        if AndroidRuntime.wantsMicrophone(name) { await MicrophoneAccess.settle() }
+        if AndroidRuntime.isOn("camera", name) { await CameraAccess.settle(limit: 15) }
+        guard phones[name] == nil else { return }   // started a second time while macOS was asking
         let directory = try store.directory(name)
         let runtime = try AndroidRuntime(machine: machine, directory: directory, log: VMLog.writer(for: directory, inApp: isApp))
         runtime.onStop = { [weak self] runtime, error in self?.didStop(runtime, error) }

@@ -1,4 +1,4 @@
-Sparehost __VERSION__: your virtual machines on Home, macOS, Windows 11, Android or an iPhone, and each one running in its own tab.
+Sparehost __VERSION__: your virtual machines on Home, macOS, Windows 11, Ubuntu, Android or an iPhone, and each one running in its own tab.
 
 Install
 1. Drag Sparehost onto Applications.
@@ -44,14 +44,24 @@ downloads it from Google (about 2 GB), checks it and starts it. Sign in with a G
 It has no lock screen, stays awake and keeps its apps and sign-ins. Back, Home and Recents are in the bar over the screen;
 drag its tab out and the window becomes the phone. Google makes the emulator for developing and testing apps, and some
 apps (banking, for one) refuse to run in it. It needs about 16 GB free the first time. Its storage is yours to choose, 6 GB
-or more, and Settings can raise it once later with everything on the phone kept (1.4.3); it can't be lowered.
+or more, and Settings can raise it once later with everything on the phone kept (1.4.3); it can't be lowered. Its
+settings have Microphone and Camera switches (1.5.0), off until you turn them on; they apply the next time it starts.
+
+Ubuntu (1.5.0): in New Virtual Machine, click Ubuntu, then Create. Sparehost downloads Ubuntu from Canonical (the disk,
+about 1 GB, checked against Canonical's checksum; then the desktop and Firefox, about 2 GB more) and installs it with no
+window, in about ten minutes; the card shows how far it has got. It starts at its desktop with its own account and no
+password, and asks no setup questions. Choose Ubuntu 26.04 LTS or 24.04 LTS. Its settings have Sync clipboard (text and
+pictures), Make it passwordless, Keep it awake, Sound, Microphone, Memory and Storage. An Ubuntu machine doesn't count
+toward Apple's two. It needs about 12 GB free. The camera, copied files over the clipboard and a screen that follows the
+window's size aren't there yet.
 
 Windows 11 (1.2.0): in New Virtual Machine, click Windows 11, then Continue. Microsoft's own download page opens inside
 Sparehost: choose Windows 11, your language, and click their Download button. Sparehost downloads it (about 8.5 GB),
 checks it and installs it with no window; the card shows how far it has got. Or choose a Windows 11 disc (.iso, for
 Arm64) you already have. You need your own Windows licence. A Windows machine doesn't count toward Apple's two. In its
-window, the Command key is the Windows key, and shortcuts use Control. It has sound; the shared clipboard, the
-microphone, the camera and a screen that follows the window's size aren't there yet.
+window, the Command key is the Windows key, and shortcuts use Control. It has sound, Sync clipboard and, from 1.5.0, a
+Microphone switch in its settings (off until you turn it on; Sound must be on). The camera and a screen that follows
+the window's size aren't there yet.
 
 macOS installers: the macOS download is only needed to install, so Sparehost deletes it afterwards. To keep it,
 tick "Keep the installer after setup" when you set up a virtual Mac; the next one with the same macOS then skips
@@ -63,7 +73,8 @@ Sync clipboard (the clipboard button in the toolbar, or Machine > Sync Clipboard
 copy on this Mac or a virtual Mac can be pasted on the other: text, links, formatted text, images and passwords.
 Copied files stay on their own Mac. Set up once in each virtual Mac: open Finder, choose Go > Go to Folder, type
 /Volumes/My Shared Files/tools and open Sparehost Companion. It then runs in the background there and opens at
-every login. With an Android phone (1.4.2) text and links go both ways, and there is nothing to set up in the phone.
+every login. With an Android phone (1.4.2) text and links go both ways, and with Ubuntu (1.5.0) text and pictures;
+there is nothing to set up in either.
 
 Sound and microphone (1.1.4): every virtual Mac plays through this Mac's speakers and hears its microphone, at the
 same time as this Mac, so you can join a meeting from a virtual Mac. macOS asks once whether Sparehost may use the
@@ -89,5 +100,5 @@ For Terminal, scripts and AI agents: Sparehost adds the sparehost command
 Made from terminal-mac 0.2.0 by Govijr (MIT licence); updates by Sparkle (MIT licence); Windows machines run on QEMU
 (GPL 2; its source is with each release on GitHub). The Android robot is reproduced or modified from work created and
 shared by Google and used according to terms described in the Creative Commons 3.0 Attribution License. Android is a
-trademark of Google LLC. The licences are inside
+trademark of Google LLC. Ubuntu is a registered trademark of Canonical Ltd; Sparehost is not affiliated with Canonical. The licences are inside
 the app (Contents/Resources/Licenses). Source: github.com/badsoorat/sparehost

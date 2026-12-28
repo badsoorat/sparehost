@@ -313,13 +313,13 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
 
         let app = NSMenu(title: "Sparehost")
         app.addItem(item("About Sparehost", #selector(showAbout(_:)), symbol: "info.circle"))
+        app.addItem(.separator())
+        app.addItem(item("Settings…", #selector(showSettings(_:)), key: ",", symbol: "gearshape"))
         // Shown only once the updater runs (the app opened from Finder), see Updates.validateMenuItem.
         let check = NSMenuItem(title: "Check for Updates…", action: #selector(Updates.checkForUpdates(_:)), keyEquivalent: "")
         check.target = Updates.shared
         check.image = NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil)
         app.addItem(check)
-        app.addItem(.separator())
-        app.addItem(item("Settings…", #selector(showSettings(_:)), key: ",", symbol: "gearshape"))
         app.addItem(.separator())
         let services = NSMenu(title: "Services")
         let servicesItem = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
@@ -416,7 +416,10 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             machine.addItem(entry)
         }
         machine.addItem(.separator())
+        // The toolbar's three switches are here too: a person can hide the toolbar or take a button out of it.
         machine.addItem(item("Sync Clipboard", #selector(toggleClipboard(_:)), symbol: "doc.on.clipboard"))
+        machine.addItem(item("Microphone", #selector(toggleMicrophone(_:)), symbol: "mic"))
+        machine.addItem(item("Share Camera", #selector(toggleCamera(_:)), symbol: "video"))
         machine.addItem(.separator())
         machine.addItem(item("Start", #selector(startMachine(_:)), symbol: "play"))
         machine.addItem(item("Shut Down…", #selector(shutDownMachine(_:)), symbol: "power"))
@@ -540,6 +543,14 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
             let clipboard = frontName.flatMap { library.running($0)?.clipboard }
             item.state = clipboard?.on == true ? .on : .off
             return clipboard != nil
+        case #selector(toggleMicrophone(_:)):
+            let mic = front?.onHome == false ? front?.bar.mic : nil
+            item.state = mic?.isMuted() == false ? .on : .off
+            return mic != nil
+        case #selector(toggleCamera(_:)):
+            let camera = front?.onHome == false ? front?.bar.camera : nil
+            item.state = camera?.isOn() == true ? .on : .off
+            return camera != nil
         case #selector(openMachine(_:)):
             item.title = isMachine ? "Open “\(title)”" : "Open"
             return isMachine && state != .installing && !library.isWaiting(name ?? "")
@@ -599,10 +610,11 @@ final class SparehostApp: NSObject, NSApplicationDelegate, NSMenuItemValidation,
     }
     @objc func toggleClipboard(_ sender: Any?) {
         guard let name = frontName, let sync = library.running(name)?.clipboard else { return }
-        sync.setOn(!sync.on)
-        SparehostPrefs.set(sync.on, vm: name, "syncClipboard")
+        ClipboardSwitch.set(!sync.on, machine: name)
         front?.refresh()
     }
+    @objc func toggleMicrophone(_ sender: Any?) { front?.bar.toggleMic() }
+    @objc func toggleCamera(_ sender: Any?) { front?.bar.toggleCamera() }
     @objc func startMachine(_ sender: Any?) {
         guard let front, let name = targetName else { return }
         if front.onHome { front.homeModel.start(name) } else { open(name, start: true, show: true) }

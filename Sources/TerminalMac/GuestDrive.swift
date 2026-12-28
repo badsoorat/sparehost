@@ -83,6 +83,8 @@ enum GuestDrive {
             // (1.0.2.3; ViewPicture: Apple's screenshot call is never used). Before the first frame the guest helper
             // takes it (GuestActions), or the agent is told why it can't.
             guard let image = await runtime.livePicture() else {
+                // Ubuntu has no helper of the Mac kind to ask instead: say it at once.
+                if runtime.machine.isUbuntu { throw Failure("“\(runtime.name)” has no picture yet: its screen is still starting. Try again in a few seconds.") }
                 throw Failure("\(unavailable): its screen view (\(runtime.screen.rawValue)) has no picture yet")
             }
             let sized = scale == 1 ? image : (resize(image, to: points) ?? image)
@@ -93,7 +95,10 @@ enum GuestDrive {
         case "click":
             let at = try point()
             let button: NoPortDriver.Button = arguments["button"] == "right" ? .right : .left
-            await driver.click(at: at, button: button, count: arguments["double"] == "true" ? 2 : 1)
+            // Ubuntu takes two clicks 20 ms apart as one (seen 2026-12-29: 4 of 4 double-clicks did nothing); a short rest
+            // between them makes it a double-click.
+            await driver.click(at: at, button: button, count: arguments["double"] == "true" ? 2 : 1,
+                               rest: runtime.machine.isUbuntu ? .milliseconds(120) : .zero)
         case "move":
             await driver.move(to: try point())
         case "drag":
@@ -105,10 +110,18 @@ enum GuestDrive {
             let dy = try number("dy", -1000...1000)
             let dx = arguments["dx"] == nil ? 0 : try number("dx", -1000...1000)
             // The helper scrolled by pixels (negative dy: further down the page); one wheel notch is about 40.
-            await driver.scroll(dy: notches(-dy), dx: notches(-dx))
+            // A virtual Mac scrolls the "natural" way, so the wheel is turned over for it. Ubuntu doesn't: there the
+            // wheel goes as it is (seen 2026-12-29: with the Mac's sign, negative dy scrolled up).
+            // One notch moves Ubuntu about a third of a line (seen: 10 notches, 3 lines), so it gets six for each.
+            let turn = runtime.machine.isUbuntu ? 6 : -1
+            await driver.scroll(dy: notches(dy) * turn, dx: notches(dx) * turn)
         case "type":
             guard let text = arguments["text"], text.utf8.count <= 32768 else { throw Failure("Provide text (maximum 32 KiB)") }
-            guard NoPortDriver.canType(text) else { throw Failure("\(unavailable): the text has characters a US keyboard can't type") }
+            guard NoPortDriver.canType(text) else {
+                // A virtual Mac's helper can type these; Ubuntu has no such helper, so say it at once, before any key.
+                if runtime.machine.isUbuntu { throw Failure("Ubuntu takes only what a US keyboard can type. Nothing was typed.") }
+                throw Failure("\(unavailable): the text has characters a US keyboard can't type")
+            }
             try await driver.type(text)
         case "key":
             let (modifiers, key) = try parse(arguments["key"] ?? "")
@@ -122,10 +135,12 @@ enum GuestDrive {
     /// The helper's key names and modifiers ("cmd+space", "delete" is forward delete, "backspace" deletes left).
     static func parse(_ chord: String) throws -> (modifiers: [UInt16], key: UInt16) {
         let parts = chord.lowercased().split(separator: "+").map(String.init)
+        // Command by itself is a key press too: in Ubuntu it is the Super key, which opens Activities.
+        if parts == ["cmd"] || parts == ["command"] || parts == ["super"] || parts == ["win"] { return ([], 0x37) }
         guard let last = parts.last, let key = GuestRuntime.keys[last] else { throw Failure("Unknown key: \(chord). Example: cmd+space, return, ctrl+a") }
         let modifiers = try parts.dropLast().map { modifier -> UInt16 in
             switch modifier {
-            case "cmd", "command": return 0x37
+            case "cmd", "command", "super", "win": return 0x37
             case "ctrl", "control": return 0x3B
             case "alt", "option": return 0x3A
             case "shift": return 0x38

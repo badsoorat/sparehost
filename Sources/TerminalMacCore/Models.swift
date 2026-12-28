@@ -75,14 +75,16 @@ public struct Machine: Codable {
     public var title: String {
         if let displayName, !displayName.trimmingCharacters(in: .whitespaces).isEmpty { return displayName }
         if isWindows { return WindowsName.title }
+        if isUbuntu { return UbuntuName.title }
         if isAndroid { return AndroidEmulator.device(device)?.isTablet == true ? "Android tablet" : "Android phone" }
         if isIOS { return deviceName.map { $0.hasPrefix("iPad") ? "iPad" : "iPhone" } ?? "iPhone" }
         if let osVersion, let major = Int(osVersion.split(separator: ".").first ?? "") { return MacOSName.title(major: major) }
         return name == "default" ? "macOS" : name
     }
-    /// "macOS Tahoe 26.6.2", "Windows 11 26H2", or nil before the version is known.
+    /// "macOS Tahoe 26.6.2", "Windows 11 26H2", "Ubuntu 26.04 LTS", or nil before the version is known.
     public var versionTitle: String? {
         if isWindows { return WindowsName.full(build: osBuild) }
+        if isUbuntu { return osVersion.map { UbuntuName.full(version: $0) } }
         if isIOS { return osVersion.map { "iOS \($0)" } }
         if isAndroid { return osVersion.map { "Android \($0)" } }
         return osVersion.map { MacOSName.full(version: MacOSVersion($0)?.description ?? $0) }
@@ -145,7 +147,7 @@ public struct Store {
     }
     public func load(_ name: String) throws -> Machine {
         let url = try directory(name).appendingPathComponent("machine.json")
-        guard FileManager.default.fileExists(atPath: url.path) else { throw Failure("VM '\(name)' does not exist. Run sparehost create \(name) --ipsw /path/to/restore.ipsw") }
+        guard FileManager.default.fileExists(atPath: url.path) else { throw Failure("VM '\(name)' does not exist. `sparehost ls` lists the ones there; `sparehost create` makes one (see sparehost --help).") }
         return try JSONDecoder().decode(Machine.self, from: Data(contentsOf: url))
     }
     public func save(_ machine: Machine) throws {

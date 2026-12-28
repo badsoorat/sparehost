@@ -147,38 +147,69 @@ private struct WebHolder: NSViewRepresentable {
 
 struct SystemTiles: View {
     @ObservedObject var model: NewMachineModel
+
+    private struct Choice {
+        let system: GuestOS
+        let title: String
+        /// Two short lines on every tile (where it comes from, what it costs), so all of them read the same way.
+        let detail: [String]
+        var here = true
+    }
+
+    private var choices: [Choice] {
+        [Choice(system: .macOS, title: "macOS", detail: ["From Apple", "Free"]),
+         Choice(system: .windows, title: "Windows 11", detail: WindowsEngine.isHere ? ["Your own", "licence"] : ["Not in", "this copy"], here: WindowsEngine.isHere),
+         Choice(system: .ios, title: "iOS", detail: ["Needs Xcode", "Free"]),
+         Choice(system: .android, title: "Android", detail: ["From Google", "Free"]),
+         Choice(system: .ubuntu, title: "Ubuntu", detail: ["From Canonical", "Free"])]
+    }
+
+    /// Up to five stand in one row; more go in two rows of equal tiles, never a squeezed row.
+    private var rows: [[Choice]] {
+        let all = choices, across = all.count <= 5 ? all.count : (all.count + 1) / 2
+        return stride(from: 0, to: all.count, by: across).map { Array(all[$0..<min($0 + across, all.count)]) }
+    }
+
     var body: some View {
-        HStack(spacing: 8) {
-            // The same marks as the cards on Home (Apple's logo with "macOS" or "iOS" under it, Windows' panes).
-            tile(.macOS, "macOS", "From Apple, free")
-            tile(.windows, "Windows 11", WindowsEngine.isHere ? "Your own licence" : "Not in this copy")
-                .disabled(!WindowsEngine.isHere)
-            tile(.ios, "iOS", "Needs Xcode, free")
-            tile(.android, "Android", "From Google, free")
+        VStack(spacing: 8) {
+            // The same marks as the cards on Home.
+            ForEach(rows, id: \.first?.system) { row in
+                HStack(spacing: 8) {
+                    ForEach(row, id: \.system) { tile($0) }
+                    // A short last row keeps its tiles as wide as the ones above.
+                    ForEach(row.count..<max(row.count, rows[0].count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity) }
+                }
+                // Every tile takes the height of the tallest in its row, so their edges line up whatever the words.
+                .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("System")
     }
 
-    private func tile(_ system: GuestOS, _ title: String, _ detail: String) -> some View {
-        let on = model.system == system
-        return Button { model.system = system } label: {
+    private func tile(_ choice: Choice) -> some View {
+        let on = model.system == choice.system
+        return Button { model.system = choice.system } label: {
             VStack(spacing: 3) {
-                SystemMark(system: system, size: 24).frame(height: 28)
+                SystemMark(system: choice.system, size: 24).frame(height: 28)
                     .foregroundStyle(on ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
-                Text(title).font(.headline)
-                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                Text(choice.title).font(.headline)
+                Text(choice.detail.joined(separator: "\n")).font(.subheadline).foregroundStyle(.secondary)
             }
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity)
+            .multilineTextAlignment(.center)
+            .padding(.vertical, 12).padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(on ? AnyShapeStyle(Color.accentColor.opacity(0.1)) : AnyShapeStyle(.fill.quinary), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(on ? Color.accentColor : Color.primary.opacity(0.12), lineWidth: on ? 2 : 1)
             }
             .contentShape(Rectangle())
+            .opacity(choice.here ? 1 : 0.4)   // our own button style doesn't dim by itself
         }
         .buttonStyle(PressStyle())
+        .disabled(!choice.here)
+        .accessibilityLabel("\(choice.title), \(choice.detail.joined(separator: " "))")
         .accessibilityAddTraits(on ? [.isSelected] : [])
     }
 }

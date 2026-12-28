@@ -100,11 +100,43 @@ final class AndroidEmulatorTests: XCTestCase {
         XCTAssertEqual(m.title, "Android tablet")
         let back = try JSONDecoder().decode(Machine.self, from: JSONEncoder().encode(m))
         XCTAssertTrue(back.isAndroid && back.isPhone && !back.isIOS)
-        XCTAssertEqual(SettingsCatalog.machine(.android).map(\.name).sorted(), ["clipboard", "memory", "sound", "storage"])
+        XCTAssertEqual(SettingsCatalog.machine(.android).map(\.name).sorted(), ["camera", "clipboard", "memory", "microphone", "sound", "storage"])
         XCTAssertTrue(SettingsCatalog.machine(.ios).isEmpty)
         XCTAssertNil(SettingsCatalog.refusal("clipboard", .android))
         XCTAssertNotNil(SettingsCatalog.refusal("passwordless", .android))
         XCTAssertNil(SettingsCatalog.refusal("clipboard", .windows))
+    }
+
+    func testSoundMicrophoneAndCamera() {
+        let webcam = ["-camera-back", "webcam0", "-camera-front", "webcam0"]
+        func arguments(_ sound: Bool, _ microphone: Bool, _ camera: Bool) -> [String] {
+            AndroidEmulator.media(sound: sound, microphone: microphone, camera: camera).arguments
+        }
+        XCTAssertEqual(arguments(true, false, false), [], "as before there was a choice")
+        XCTAssertEqual(arguments(false, false, false), ["-no-audio"])
+        XCTAssertEqual(arguments(true, true, false), ["-allow-host-audio"])
+        XCTAssertEqual(arguments(false, true, false), ["-no-audio"], "no microphone without sound")
+        XCTAssertEqual(arguments(true, false, true), webcam)
+        XCTAssertEqual(arguments(true, true, true), ["-allow-host-audio"] + webcam)
+        XCTAssertEqual(arguments(false, true, true), ["-no-audio"] + webcam)
+
+        // A phone made before the choice has "no" in its file; turned on and off again it is as it was.
+        let old = AndroidEmulator.config(device: AndroidEmulator.devices[0], image: "x", api: "34", memoryGiB: 3, cores: 4, diskGiB: 32)
+        let on = AndroidEmulator.changing(old, AndroidEmulator.media(sound: true, microphone: true, camera: true).config)
+        XCTAssertEqual(AndroidEmulator.values(on)["hw.audioInput"], "yes")
+        XCTAssertEqual(AndroidEmulator.values(on)["hw.camera.back"], "emulated", "the Mac's camera is never kept in the file")
+        XCTAssertEqual(AndroidEmulator.changing(on, AndroidEmulator.media(sound: true, microphone: false, camera: false).config), old)
+        XCTAssertEqual(AndroidEmulator.media(sound: false, microphone: true, camera: false).config["hw.audioInput"], "no")
+    }
+
+    func testMicrophoneAndCameraAreOffUntilTurnedOn() throws {
+        let microphone = try SettingsCatalog.named("microphone", scope: .machine), camera = try SettingsCatalog.named("camera", scope: .machine)
+        XCTAssertEqual(SettingsCatalog.kept(microphone, by: .android).kind, .pref(key: "microphone", fallback: false))
+        XCTAssertEqual(SettingsCatalog.kept(camera, by: .android).kind, .pref(key: "androidCamera", fallback: false), "not the key that sets OBS up")
+        for guest in [GuestOS.macOS, .ubuntu] { XCTAssertEqual(SettingsCatalog.kept(microphone, by: guest), microphone) }
+        XCTAssertEqual(SettingsCatalog.kept(camera, by: .macOS), camera)
+        let sound = try SettingsCatalog.named("sound", scope: .machine)
+        XCTAssertEqual(SettingsCatalog.kept(sound, by: .android), sound)
     }
 
     func testProgressLines() {

@@ -54,10 +54,28 @@ public enum SettingsCatalog {
     ]
 
     /// What a Windows machine has of them; the others are not there for Windows yet, or are about macOS.
-    public static let onWindows: Set<String> = ["clipboard", "sound", "passwordless", "awake", "memory", "storage"]
+    public static let onWindows: Set<String> = ["clipboard", "sound", "microphone", "passwordless", "awake", "memory", "storage"]
     public static func macOnly(_ name: String) -> String { "\(name) is only for a virtual Mac. A Windows machine has: \(onWindows.sorted().joined(separator: ", "))." }
+    /// What an Ubuntu machine has of them (1.5.0): everything but the camera, macOS's lock screen and the 2x switch.
+    public static let onUbuntu: Set<String> = ["clipboard", "sound", "microphone", "passwordless", "awake", "memory", "storage"]
     /// What an Android phone has of them; an iPhone or iPad has none.
-    public static let onAndroid: Set<String> = ["clipboard", "sound", "memory", "storage"]
+    public static let onAndroid: Set<String> = ["clipboard", "sound", "microphone", "camera", "memory", "storage"]
+    /// The setting as this kind of machine keeps it. Every reader and writer of a phone's Microphone and Camera goes through here,
+    /// so the Settings window, the command line and the start agree. Both are off until someone turns them on: a phone made
+    /// before they existed must not start listening after an update. The camera has a key of its own because "camera" means
+    /// OBS inside a virtual Mac (CameraSetup), which must not begin for a phone.
+    /// A Windows machine's Microphone is off until turned on for the same reason; it has no Camera setting.
+    public static func kept(_ setting: SettingInfo, by guest: GuestOS?) -> SettingInfo {
+        if guest == .windows, setting.name == "microphone" {
+            return SettingInfo(name: setting.name, scope: setting.scope, title: setting.title, kind: .pref(key: "microphone", fallback: false))
+        }
+        guard guest == .android else { return setting }
+        switch setting.name {
+        case "microphone": return SettingInfo(name: setting.name, scope: setting.scope, title: setting.title, kind: .pref(key: "microphone", fallback: false))
+        case "camera": return SettingInfo(name: setting.name, scope: setting.scope, title: setting.title, kind: .pref(key: "androidCamera", fallback: false))
+        default: return setting
+        }
+    }
     /// The settings a machine has.
     public static func machine(_ guest: GuestOS) -> [SettingInfo] {
         all.filter { $0.scope == .machine && refusal($0.name, guest) == nil }
@@ -68,6 +86,7 @@ public enum SettingsCatalog {
         case .macOS: return nil
         case .windows: return onWindows.contains(name) ? nil : macOnly(name)
         case .ios: return "An iPhone or iPad in Sparehost has no settings yet."
+        case .ubuntu: return onUbuntu.contains(name) ? nil : "An Ubuntu machine in Sparehost has: \(onUbuntu.sorted().joined(separator: ", "))."
         case .android: return onAndroid.contains(name) ? nil : "An Android phone in Sparehost has: \(onAndroid.sorted().joined(separator: ", "))."
         }
     }

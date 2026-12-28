@@ -73,7 +73,7 @@ struct AndroidSheetPart: View {
             if model.ready { choices } else if !model.terms.isEmpty { agreement } else {
                 Section {
                     if let problem = model.problem {
-                        Label(problem, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
+                        AttentionLabel(text: problem)
                         Button("Try Again") { Task { await model.load() } }
                     } else {
                         HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Asking Google for its Android versions…").foregroundStyle(.secondary) }
@@ -91,7 +91,7 @@ struct AndroidSheetPart: View {
         Section {
             TermsBox(text: model.termsText, label: "Google's terms").frame(height: 190)
             if let problem = model.problem {
-                Label(problem, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
+                AttentionLabel(text: problem)
             }
         } header: {
             Text("Google's terms for Android")
@@ -146,6 +146,8 @@ struct AndroidSheetPart: View {
                 .gaugeStyle(.linearCapacity)
                 .tint(model.needBytes < free ? Color.accentColor : .red)
                 .accessibilityLabel("Space it takes of what's free")
+            // The red bar alone doesn't say why Create is off.
+            if model.needBytes >= free { AttentionLabel.space(need: model.needBytes, free: free) }
             if model.downloadBytes == 0 {
                 Label("Android \(model.selected?.name ?? "") is already on this Mac: nothing downloads.", systemImage: "checkmark.circle")
                     .font(.callout).foregroundStyle(.secondary)

@@ -124,6 +124,8 @@ final class ScreenLink: @unchecked Sendable {
 
     func pointer(x: Int, y: Int, buttons: UInt8) { queue.async { [self] in session.pointer(x: x, y: y, buttons: buttons); flush() } }
     func key(_ code: UInt8, down: Bool) { queue.async { [self] in session.key(code, down: down); flush() } }
+    /// Whole presses, in one message: nothing on this Mac can hold a key down (KeyStrokes).
+    func press(_ steps: [KeyStrokes.Step]) { queue.async { [self] in session.keys(steps); flush() } }
 }
 
 /// The live screen in a tab. Fits the window, keeps its shape, and takes the keys and the mouse while it is in front.

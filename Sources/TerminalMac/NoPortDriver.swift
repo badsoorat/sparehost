@@ -272,9 +272,10 @@ final class NoPortDriver {
         sendPointer(); await pause()
     }
 
-    func click(at pixel: CGPoint, button: Button = .left, count: Int = 1) async {
+    func click(at pixel: CGPoint, button: Button = .left, count: Int = 1, rest: Duration = .zero) async {
         await move(to: pixel)
-        for _ in 0..<max(count, 1) {
+        for i in 0..<max(count, 1) {
+            if i > 0, rest > .zero { try? await Task.sleep(for: rest) }
             await self.button(button, down: true)
             await self.button(button, down: false)
         }

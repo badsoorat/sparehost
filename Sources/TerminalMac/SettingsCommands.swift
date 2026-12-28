@@ -16,7 +16,7 @@ enum SettingsApply {
     /// The value Sparehost shows for a setting now ("on"/"off", "sharp"/"standard"); nil for the three switches inside
     /// the virtual Mac, which only its companion knows.
     static func current(_ setting: SettingInfo, machine: String?, store: Store) -> String? {
-        switch setting.kind {
+        switch SettingsCatalog.kept(setting, by: machine.flatMap { try? store.load($0) }?.guest).kind {
         case .pref(let key, let fallback):
             return SparehostPrefs.bool(vm: machine, key, default: fallback) ? "on" : "off"
         case .updater(let key):
@@ -45,22 +45,16 @@ enum SettingsApply {
     static func apply(_ setting: SettingInfo, machine: String?, value: String, store: Store) throws {
         let on = value == "on"
         if let machine, let guest = (try? store.load(machine))?.guest, let why = SettingsCatalog.refusal(setting.name, guest) { throw Failure(why) }
-        switch setting.kind {
-        case .pref("camera", _):
+        switch SettingsCatalog.kept(setting, by: machine.flatMap { try? store.load($0) }?.guest).kind {
+        case .pref("camera", _):   // a virtual Mac's; an Android phone's has another key
             // The same as Set Up Camera (or Turn On) and Turn Off in its settings; live while it runs here.
             guard let machine else { throw Failure("camera belongs to a virtual Mac") }
             if on { CameraSetup.begin(machine) } else { CameraSetup.end(machine) }
             MachineWindowController.containing(machine)?.refresh()
         case .pref(let key, _):
-            SparehostPrefs.set(on, vm: machine, key)
+            if key == "syncClipboard", let machine { ClipboardSwitch.set(on, machine: machine, tell: false) } else { SparehostPrefs.set(on, vm: machine, key) }
             if key == "fullScreenBar" { WindowToolbar.applyFullScreenBar(changed: true) }
             if let machine {
-                if key == "syncClipboard", let runtime = MachineLibrary.shared.running(machine) {
-                    runtime.clipboard?.setOn(on)
-                    // Sync needs Sparehost Companion inside, at build 7 (the direct line; 2 in Windows): open or update it, as the
-                    // toolbar's switch does. Nothing to wait for here; the line comes up by itself.
-                    if on { let exchange = runtime.directory.appendingPathComponent("exchange"); Task { @MainActor in _ = await GuestSwitches.ready(exchange, note: { _ in }) } }
-                }
                 MachineWindowController.containing(machine)?.refresh()
             }
         case .updater(let key):
@@ -156,6 +150,15 @@ extension CLI {
             if let state { out["has-password"] = String(state.hasPassword) }
             try printJSON(out); return
         }
+        if machine.isUbuntu {
+            let state = running ? await GuestSwitches.state(try store.directory(name).appendingPathComponent("exchange")) : nil
+            for switchName in GuestSwitches.onUbuntu {
+                out[switchName.rawValue] = state.map { $0.isOn(switchName) ? "on" : "off" }
+                    ?? (running ? "unknown: Ubuntu is still starting" : "unknown: start it first (sparehost start \(name))")
+            }
+            if let state { out["has-password"] = String(state.hasPassword) }
+            try printJSON(out); return
+        }
         let guestNames = GuestSwitches.Name.allCases.map(\.rawValue)
         out["mute"] = "off"   // every start begins with the microphone on
         out["share-camera"] = "off"   // and with this Mac's camera not shared
@@ -217,10 +220,24 @@ extension CLI {
         if setting.kind == .memory, let caution = Int(value).flatMap({ ResourcePlan.memoryCaution($0, hostMemoryBytes: ProcessInfo.processInfo.physicalMemory) }) {
             out["note"]! += " " + caution
         }
-        if setting.name == "camera", value == "on", let machine {
+        let isAndroid = try machine.map { try store.load($0).isAndroid } ?? false
+        if isAndroid, ["microphone", "camera"].contains(setting.name) {
+            out["note"] = "Applies the next time it starts."
+            if setting.name == "microphone", value == "on", !SparehostPrefs.bool(vm: machine, "sound", default: true) { out["note"]! += " It needs Sound on too." }
+        }
+        if setting.name == "microphone", let machine, try store.load(machine).isWindows {
+            out["note"] = "Applies the next time it starts."
+            if value == "on", !SparehostPrefs.bool(vm: machine, "sound", default: true) { out["note"]! += " It needs Sound on too." }
+        }
+        if setting.name == "camera", value == "on", !isAndroid, let machine {
             out["note"] = runtimeIsLocked(try store.directory(machine))
                 ? "It sets itself up now; camera-state in sparehost settings \(machine) says how far it is."
                 : "It sets itself up the next time it starts (sparehost start \(machine)). The first time, Sparehost downloads OBS (210 MB)."
+        }
+        // Windows' Companion comes in now if it isn't there: say how that goes, since no window may be showing it.
+        if setting.name == "clipboard", value == "on", let machine, try store.load(machine).isWindows, runtimeIsLocked(try store.directory(machine)),
+           case .failed(let why) = await GuestSwitches.ready(try store.directory(machine).appendingPathComponent("exchange"), note: { stderr($0) }) {
+            out["note"] = "Sync clipboard is on, but the clipboard isn't shared with Windows yet. \(why)"
         }
         try printJSON(out)
     }

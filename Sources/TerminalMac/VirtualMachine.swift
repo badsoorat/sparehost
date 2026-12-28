@@ -9,6 +9,8 @@ enum VirtualMachines {
     /// `sound`: false while macOS is being installed (no one is listening yet, and macOS needn't ask about the
     /// microphone for it).
     static func configuration(_ machine: Machine, at directory: URL, tools: URL?, sound: Bool = true) throws -> VZVirtualMachineConfiguration {
+        // 1.5.0: an Ubuntu machine has other hardware (UbuntuMachine.swift); everything after that is the same for both.
+        if machine.isUbuntu { return try UbuntuMachines.configuration(machine, at: directory, tools: tools, sound: sound) }
         let config = VZVirtualMachineConfiguration()
         config.bootLoader = VZMacOSBootLoader()
         config.cpuCount = machine.cpu
@@ -194,6 +196,9 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
     var onSlowStop: (() -> Void)?
     private var finished = false
     private var direct: NoPortDriver?
+    /// An Ubuntu machine's line to Sparehost's helper inside it (1.5.0); nil for a virtual Mac.
+    let helper: UbuntuHelper?
+    private var helperListener: VZVirtioSocketListener?
 
     init(machine: Machine, directory: URL, tools: URL, log: @escaping (String) -> Void) throws {
         self.machine = machine
@@ -213,7 +218,8 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
             hasSpeakers = configuration.audioDevices.contains { device in
                 (device as? VZVirtioSoundDeviceConfiguration)?.streams.contains { $0 is VZVirtioSoundDeviceOutputStreamConfiguration } ?? false
             }
-            hasCamera = SparehostPrefs.bool(vm: machine.name, "camera", default: false)
+            hasCamera = !machine.isUbuntu && SparehostPrefs.bool(vm: machine.name, "camera", default: false)
+            helper = machine.isUbuntu ? UbuntuHelper() : nil
         } catch { close(lock); throw error }
         super.init()
         vm.delegate = self
@@ -237,7 +243,7 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
         // 1.0.2.3: its screen view takes frames from the first one, backstage until a tab shows it.
         holdBackstage()
         startClipboard()
-        startCamera()
+        if machine.isUbuntu { startHelper() } else { startCamera() }
         loop = Task { @MainActor [weak self] in
             while let self, !Task.isCancelled {
                 do { for request in try mailbox.requests() { await handle(request) } }
@@ -257,6 +263,12 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
         guard clipboard == nil else { return }
         let sync = ClipboardSync(side: .host, legacyFolder: exchange.appendingPathComponent(ClipboardSync.folderName),
                                  log: { [log] in log($0) })
+        if machine.isUbuntu {
+            // Sparehost's helper in Ubuntu takes text and pictures; it tells nothing of a copy made before a new line.
+            sync.kinds = UbuntuClipboard.kinds
+            sync.noFiles = true
+            sync.otherName = "Sparehost's helper"
+        }
         clipboard = sync
         if let device = vm.socketDevices.first as? VZVirtioSocketDevice {
             let listener = VZVirtioSocketListener()
@@ -271,10 +283,28 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
     }
     private var socketListener: VZVirtioSocketListener?
 
+    /// Ubuntu: listens for Sparehost's helper on the same socket device, on its own port.
+    private func startHelper() {
+        guard helperListener == nil, let device = vm.socketDevices.first as? VZVirtioSocketDevice else { return }
+        let listener = VZVirtioSocketListener()
+        listener.delegate = self
+        device.setSocketListener(listener, forPort: UbuntuAgentLine.port)
+        helperListener = listener
+    }
+
     /// Sparehost Companion connecting from inside (on the virtual Mac's queue, which is the main queue here).
     nonisolated func listener(_ listener: VZVirtioSocketListener, shouldAcceptNewConnection connection: VZVirtioSocketConnection,
                               from socketDevice: VZVirtioSocketDevice) -> Bool {
         MainActor.assumeIsolated {
+            if connection.destinationPort == UbuntuAgentLine.port {
+                // Only Ubuntu's system can call from a port under 1024 (Linux keeps those for root). The helper does; a
+                // program without admin rights that pretends to be the helper can't. It is no full guard: while the
+                // machine is passwordless (the default), any program there becomes admin with sudo and no question.
+                guard let helper, connection.sourcePort < 1024 else { return false }
+                helper.attach(fd: connection.fileDescriptor, close: { connection.close() })
+                log("helper: Sparehost's helper inside it is on the line")
+                return true
+            }
             guard let clipboard else { return false }
             clipboard.attach(fd: connection.fileDescriptor, close: { connection.close() })
             return true
@@ -363,6 +393,18 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
     /// Asks the guest to shut down, as its Apple menu's Shut Down does.
     func requestStop() throws {
         guard !stopping else { return }
+        if let helper {
+            // Ubuntu: its desktop answers the power button with a question and a minute's wait, so Sparehost's helper is
+            // asked to shut it down; the power button is for when the helper isn't there (the sign-in screen heeds it).
+            guard vm.state == .running else { throw Failure("It is \(stateName).") }
+            stopping = true
+            stopDeadline = Date().addingTimeInterval(60)
+            log("Asked Ubuntu to shut down.")
+            Task { @MainActor [weak self] in
+                if (try? await helper.ask("shutdown", timeout: 5)) == nil, let self, !self.finished { try? self.vm.requestStop() }
+            }
+            return
+        }
         try vm.requestStop()
         stopping = true
         stopDeadline = Date().addingTimeInterval(60)
@@ -465,6 +507,17 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
                     } catch { try? self.mailbox.respond(Reply(id: request.id, error: error.localizedDescription)) }
                 }
                 return
+            case "companion":
+                // The Settings window and `sparehost set` asking Sparehost's helper in an Ubuntu machine (UbuntuGuest).
+                guard let helper else { throw Failure("This machine has no such helper.") }
+                var asked = request.arguments
+                let verb = asked.removeValue(forKey: "verb") ?? ""
+                let timeout = max(5, request.deadline.timeIntervalSinceNow - 2)
+                Task { @MainActor in
+                    do { try? self.mailbox.respond(Reply(id: request.id, values: try await helper.ask(verb, asked, timeout: timeout))) }
+                    catch { try? self.mailbox.respond(Reply(id: request.id, error: error.localizedDescription)) }
+                }
+                return
             case "show": onShow?()
             case "hide": onHide?()
             case "drive": values = try await GuestDrive.run(request, on: self)
@@ -522,6 +575,8 @@ final class MachineRuntime: NSObject, VZVirtualMachineDelegate, VZVirtioSocketLi
         camera?.stop(); camera = nil
         ObsSupply.removeDrop(from: exchange)     // left there by a Stop in the middle of copying OBS in
         socketListener = nil        // goes with the stopped virtual Mac's socket device
+        helperListener = nil
+        helper?.stop()
         direct = nil
         clipboard = nil
         if lock >= 0 { close(lock); lock = -1 }

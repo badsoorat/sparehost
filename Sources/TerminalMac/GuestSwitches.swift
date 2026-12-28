@@ -27,6 +27,8 @@ enum GuestSwitches {
         var micMuted = false
         /// nil on a virtual Mac; on Windows whose account it is: "local", "microsoft", "work" or "none".
         var windowsAccount: String?
+        /// An Ubuntu machine: Sparehost's helper there is the system itself, so no change needs the old password.
+        var ubuntu = false
         func isOn(_ name: Name) -> Bool {
             switch name { case .passwordless: return passwordless; case .unlocked: return unlocked; case .awake: return awake }
         }
@@ -41,9 +43,18 @@ extension GuestSwitches.State {
     }
 }
 
+extension GuestSwitches.State {
+    /// As Sparehost's helper in Ubuntu says it.
+    init(ubuntu values: [String: String]) {
+        self.init(passwordless: values["passwordless"] == "true", awake: values["awake"] == "true", hasPassword: values["hasPassword"] == "true",
+                  build: Int(values["build"] ?? "") ?? 0, ubuntu: true)
+    }
+}
+
 extension GuestSwitches {
 
     static func state(_ exchange: URL) async -> State? {
+        if let ubuntu = UbuntuGuest(exchange) { return await ubuntu.state().map(State.init(ubuntu:)) }
         if let windows = WindowsGuest(exchange) { return await windows.state().map(State.init(windows:)) }
         guard let values = await Companion.state(exchange) else { return nil }
         return State(passwordless: values["passwordless"] == "true", unlocked: values["unlocked"] == "true",
@@ -58,6 +69,7 @@ extension GuestSwitches {
     /// Opens the companion if it isn't running, then waits for a copy new enough: an older one updates itself from the
     /// shared folder within about 30 seconds of Sparehost being updated.
     static func ready(_ exchange: URL, note: @escaping (String) -> Void, quitTerminal: Bool = false) async -> Readiness {
+        if let ubuntu = UbuntuGuest(exchange) { return await ubuntu.ready(note: note) }
         if let windows = WindowsGuest(exchange) { return await windows.ready(note: note) }
         if await Companion.state(exchange) == nil {
             note("Looking for Sparehost Companion inside it…")
@@ -86,6 +98,10 @@ extension GuestSwitches {
         if name == .unlocked, !state.hasPassword {
             throw Failure("It has no password, so there's nothing to unlock. Keep it unlocked is for a virtual Mac with a password.")
         }
+        if state.ubuntu {
+            if name == .unlocked { throw Failure(SettingsCatalog.refusal("unlocked", .ubuntu) ?? "An Ubuntu machine has no such switch.") }
+            return Needs(current: false, new: name == .passwordless && !on)
+        }
         if let account = state.windowsAccount {
             if name == .passwordless, account == "microsoft" {
                 throw Failure("This Windows signs in with a Microsoft account, and its password is Microsoft's. In Windows, choose Settings ▸ Accounts ▸ Your info ▸ Sign in with a local account instead, then try again.")
@@ -103,6 +119,10 @@ extension GuestSwitches {
     static func change(_ name: Name, on: Bool, exchange: URL, password: String, newPassword: String = "") async throws -> (State, [String]) {
         let values: [String: String]
         do {
+            if let ubuntu = UbuntuGuest(exchange) {
+                values = try await ubuntu.change(name, on: on, newPassword: newPassword)
+                return (State(ubuntu: values), steps(values))
+            }
             if let windows = WindowsGuest(exchange) {
                 values = try await windows.change(name, on: on, password: password, newPassword: newPassword)
                 return (State(windows: values), steps(values))
@@ -136,8 +156,13 @@ extension GuestSwitches {
 
     /// The ones a Windows machine has (SettingsCatalog.onWindows).
     static let onWindows: [Name] = [.passwordless, .awake]
+    /// The ones an Ubuntu machine has (SettingsCatalog.onUbuntu).
+    static let onUbuntu: [Name] = [.passwordless, .awake]
 
-    static func detail(_ name: Name, _ state: State?, windows: Bool = false) -> String {
+    static func detail(_ name: Name, _ state: State?, windows: Bool = false, ubuntu: Bool = false) -> String {
+        if ubuntu {
+            return name == .awake ? "Its screen stays on, and it never locks or sleeps." : "Removes its password: it logs in by itself, and admin commands don't ask."
+        }
         if windows {
             return name == .awake ? "Its display stays on, and it never sleeps." : "Removes its password: it signs in by itself when it starts."
         }

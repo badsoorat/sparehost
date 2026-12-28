@@ -384,9 +384,9 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
         if id == Self.cameraItemID, camera != nil || !ownsToolbar {
             // Like Mute microphone: Apple's toolbar toggle, drawn selected while this Mac's camera is shared.
             let group = NSToolbarItemGroup(itemIdentifier: id, images: [Self.cameraImage(on: false)],
-                                           selectionMode: .selectAny, labels: ["Share camera"],
+                                           selectionMode: .selectAny, labels: ["Share Camera"],
                                            target: self, action: #selector(cameraPressed(_:)))
-            group.label = "Share camera"
+            group.label = "Share Camera"
             group.autovalidates = false
             group.subitems.forEach { $0.autovalidates = false }
             cameraItem = group
@@ -413,9 +413,9 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
         if id == Self.clipboardItemID, clipboard != nil || !ownsToolbar {
             // Apple's own toolbar toggle: one button in a group that can be selected; macOS draws "on" as selected.
             let group = NSToolbarItemGroup(itemIdentifier: id, images: [Self.clipboardImage(on: false)],
-                                           selectionMode: .selectAny, labels: ["Sync clipboard"],
+                                           selectionMode: .selectAny, labels: ["Sync Clipboard"],
                                            target: self, action: #selector(clipboardPressed(_:)))
-            group.label = "Sync clipboard"
+            group.label = "Sync Clipboard"
             group.autovalidates = false
             group.subitems.forEach { $0.autovalidates = false }
             clipboardItem = group
@@ -480,6 +480,10 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
             guard on else { return "Sync clipboard: off. Click to share copied text with the phone." }
             return clipboard?.guestThere() == true ? "Sync clipboard: on. Text you copy on this Mac or the phone can be pasted on the other." : "Sync clipboard: on, connecting to the phone"
         }
+        if clipboard?.system == .ubuntu {
+            guard on else { return "Sync clipboard: off. Click to share the clipboard with Ubuntu." }
+            return clipboard?.guestThere() == true ? "Sync clipboard: on. Anything you copy on this Mac or in Ubuntu can be pasted in the other." : "Sync clipboard: on. It starts once Ubuntu shows its desktop."
+        }
         guard on else { return "Sync clipboard: off. Click to share the clipboard with \(windows ? "Windows" : "the virtual Mac")." }
         if windows, let clipboard, !clipboard.guestThere() {
             return clipboard.mayOpen() ? "Sync clipboard: on, adding Sparehost Companion to Windows" : "Sync clipboard: on. It starts once Windows shows its desktop (sign in there)."
@@ -496,10 +500,9 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     }
 
     @objc private func clipboardPressed(_ sender: NSToolbarItemGroup) {
-        guard let clipboard else { return }
+        guard clipboard != nil, let vmName else { return }
         let on = sender.isSelected(at: 0)
-        clipboard.set(on)
-        SparehostPrefs.set(on, vm: vmName, "syncClipboard")
+        ClipboardSwitch.set(on, machine: vmName)
         clipboardOnSince = on ? Date() : nil
         setupShown = false
         show(clipboardOn: on, in: sender)
@@ -593,12 +596,19 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     }
 
     @objc private func micPressed(_ sender: NSToolbarItemGroup) {
-        guard let mic, !micBusy else { show(micMuted: mic?.isMuted() ?? false, in: sender); return }
-        let muted = !sender.isSelected(at: 0)
+        guard mic != nil, !micBusy else { show(micMuted: mic?.isMuted() ?? false, in: sender); return }
+        setMic(muted: !sender.isSelected(at: 0))
+    }
+
+    /// Virtual Machine ▸ Microphone does what the button does, also when the toolbar is hidden or without it.
+    func toggleMic() { if let mic { setMic(muted: !mic.isMuted()) } }
+
+    private func setMic(muted: Bool) {
+        guard let mic, !micBusy else { return }
         let target = vmName
         micBusy = true
         micProblem = nil
-        show(micMuted: muted, in: sender)
+        if let micItem { show(micMuted: muted, in: micItem) }
         stderr("toolbar: microphone \(muted ? "mute" : "on")")
         mic.set(muted) { [weak self] problem in
             guard let self else { return }
@@ -641,18 +651,25 @@ final class WindowToolbar: NSObject, NSToolbarDelegate {
     }
 
     @objc private func cameraPressed(_ sender: NSToolbarItemGroup) {
-        guard let camera, !cameraBusy else { show(cameraOn: camera?.isOn() ?? false, in: sender); return }
+        guard camera != nil, !cameraBusy else { show(cameraOn: camera?.isOn() ?? false, in: sender); return }
+        setCamera(on: sender.isSelected(at: 0))
+    }
+
+    /// Virtual Machine ▸ Share Camera does what the button does, also when the toolbar is hidden or without it.
+    func toggleCamera() { if let camera { setCamera(on: !camera.isOn()) } }
+
+    private func setCamera(on: Bool) {
+        guard let camera, !cameraBusy else { return }
         if !camera.isReady() {
-            show(cameraOn: false, in: sender)
+            if let cameraItem { show(cameraOn: false, in: cameraItem) }
             stderr("toolbar: camera: not set up; opening its settings")
             camera.openSettings()
             return
         }
-        let on = sender.isSelected(at: 0)
         let target = vmName
         cameraBusy = true
         cameraFailure = nil
-        show(cameraOn: on, in: sender)
+        if let cameraItem { show(cameraOn: on, in: cameraItem) }
         stderr("toolbar: camera \(on ? "share" : "stop")")
         camera.set(on) { [weak self] problem in
             guard let self else { return }

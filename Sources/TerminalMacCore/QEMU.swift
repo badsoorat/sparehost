@@ -12,6 +12,16 @@ public struct QEMUCommand {
         case run
     }
 
+    /// What Windows' microphone hears.
+    public enum Microphone: Equatable {
+        /// Windows has no microphone.
+        case off
+        /// This Mac's.
+        case mac
+        /// Nothing, and this Mac's microphone is never touched: for tests (SPAREHOST_MIC_TEST=none).
+        case silence
+    }
+
     public static let disk = "windows.img", firmwareNotes = "firmware-vars.fd", firmware = "firmware-code.fd"
     public static let answers = "answers.img", serial = "serial.log", log = "qemu.log"
 
@@ -26,10 +36,12 @@ public struct QEMUCommand {
     /// The socket of Sync clipboard's own line.
     public var clipboard: String
     public var sound: Bool
+    /// Only used with the sound on, as on an Android phone.
+    public var microphone: Microphone
 
-    public init(machine: Machine, mode: Mode, share: String, control: String, screen: String, line: String, clipboard: String, sound: Bool) {
+    public init(machine: Machine, mode: Mode, share: String, control: String, screen: String, line: String, clipboard: String, sound: Bool, microphone: Microphone = .off) {
         self.machine = machine; self.mode = mode; self.share = share; self.control = control; self.screen = screen; self.line = line
-        self.clipboard = clipboard; self.sound = sound
+        self.clipboard = clipboard; self.sound = sound; self.microphone = microphone
     }
 
     /// QEMU splits its options at commas; a comma in a path is written twice.
@@ -67,6 +79,13 @@ public struct QEMUCommand {
                      "-device", "virtserialport,bus=line.0,chardev=\(WindowsClipboard.id),name=\(WindowsClipboard.port),id=\(WindowsClipboard.id)"]
         }
         if mode == .run { list += ["-audiodev", sound ? "coreaudio,id=sound" : "none,id=sound", "-device", "usb-audio,bus=usb.0,audiodev=sound"] }
+        if mode == .run, sound, microphone != .off {
+            // QEMU's USB sound card can't record, so the microphone sits on an HD Audio card of its own, which Windows has a
+            // driver for. It is the last PCI device, so the network card stays where Windows knows it. This card always has
+            // a speaker too, so Windows lists a second one: on the same "sound", it is heard whichever one Windows picks.
+            if microphone == .silence { list += ["-audiodev", "none,id=mic"] }
+            list += ["-device", "intel-hda,id=hda", "-device", "hda-micro,bus=hda.0,audiodev=\(microphone == .silence ? "mic" : "sound")"]
+        }
         // No wait after each key: by default QEMU rests 10 ms, holds about 340 key movements and silently drops the rest, so a
         // long text typed on a busy Mac lost letters and Shift (2026-12-17).
         list += ["-qmp", "unix:\(Self.escaped(control)),server=on,wait=off", "-vnc", "unix:\(Self.escaped(screen)),key-delay-ms=0",

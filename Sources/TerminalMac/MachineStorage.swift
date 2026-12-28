@@ -2,7 +2,7 @@ import Foundation
 import Darwin
 import TerminalMacCore
 
-/// A macOS or Windows machine's storage (1.4.4). Settings writes down the size it is to have; its next start makes its disk that
+/// A macOS, Windows or (1.5.0) Ubuntu machine's storage (1.4.4). Settings writes down the size it is to have; its next start makes its disk that
 /// long. The work is done on a copy that takes no space (APFS), which takes the disk's place only once it is finished, so a
 /// power cut or an error leaves the machine as it was.
 struct MachineStorage {
@@ -32,7 +32,7 @@ struct MachineStorage {
         if size == current { return nil }
         guard let own = ownGiB else { return "Its disk is missing." }
         let least = DiskGrowth.minimumGiB(guest)
-        if size < least { return "\(guest == .windows ? "Windows 11" : "A virtual Mac") needs at least \(least) GB." }
+        if size < least { return "\(guest == .windows ? "Windows 11" : guest == .ubuntu ? "Ubuntu" : "A virtual Mac") needs at least \(least) GB." }
         if size < own { return "Its storage can't go below \(own) GB, the size it has. For less, make a new one." }
         if size == own { return nil }
         if let layoutProblem { return layoutProblem }
@@ -54,6 +54,10 @@ struct MachineStorage {
             try await Task.detached { try DiskGrowth.grow(to, from: from, to: UInt64(machine.diskGiB) * Self.gib) }.value
             if guest == .windows {
                 try Data("\(machine.diskGiB)\n".utf8).write(to: waiting, options: .atomic)
+            } else if guest == .ubuntu {
+                // Ubuntu takes the added room itself as it starts (sparehost-grow, UbuntuSetup).
+                let after = try DiskGrowth.system(DiskGrowth.table(of: copy), guest)
+                guard after.first == before.first else { throw Failure("Ubuntu's part of the disk moved.") }
             } else {
                 try await enlargeMacOS(part: before.index + 1)
                 let after = try DiskGrowth.system(DiskGrowth.table(of: copy), guest)

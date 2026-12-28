@@ -1,13 +1,15 @@
 import Foundation
 import Darwin
 
-/// More storage for a macOS or Windows machine (1.4.4): its disk image gets longer, and its partition table (GPT) is written for
-/// the new length. The system's own partition is not touched here: macOS's is enlarged after this with Apple's diskutil
-/// (MachineStorage), Windows' by Windows itself. On macOS disks Apple's Recovery is behind macOS, so it moves to the new end.
+/// More storage for a macOS or Windows machine (1.4.4) or an Ubuntu one (1.5.0): its disk image gets longer, and its partition
+/// table (GPT) is written for the new length. The system's own partition is not touched here: macOS's is enlarged after this
+/// with Apple's diskutil (MachineStorage), Windows' by Windows itself, Ubuntu's by Ubuntu at its next start (UbuntuSetup). On macOS disks Apple's Recovery is behind macOS, so it moves to the new end.
 public enum DiskGrowth {
     /// The smallest disks: what Sparehost has always asked for macOS, and what Microsoft asks for Windows 11.
     public static let minimumMacGiB = 32, minimumWindowsGiB = 64
-    public static func minimumGiB(_ guest: GuestOS) -> Int { guest == .windows ? minimumWindowsGiB : minimumMacGiB }
+    /// Ubuntu Desktop asks for 25 GB; 32 is the smallest size Sparehost offers.
+    public static let minimumUbuntuGiB = 32
+    public static func minimumGiB(_ guest: GuestOS) -> Int { guest == .windows ? minimumWindowsGiB : guest == .ubuntu ? minimumUbuntuGiB : minimumMacGiB }
     public static let sizes = [32, 40, 48, 56, 64, 72, 80, 96, 112, 128, 160, 192, 256, 384, 512, 768, 1024]
 
     /// What is added has to fit on this Mac, with 2 GB to spare.
@@ -28,6 +30,8 @@ public enum DiskGrowth {
     static let sector: UInt64 = 512
     public static let recovery = "52637672-7900-11AA-AA11-00306543ECAC", apfs = "7C3457EF-0000-11AA-AA11-00306543ECAC"
     public static let windowsData = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"
+    /// Linux's plain "file system" type, and the one for an Arm64 system's own part: Canonical's disks use either.
+    public static let linuxData = "0FC63DAF-8483-4772-8E79-3D69D8477DE4", linuxRootArm64 = "B921B045-1DF0-41C3-AF44-4C6F280D3FAE"
 
     public struct Partition: Equatable {
         public let index: Int, type: String
@@ -46,6 +50,11 @@ public enum DiskGrowth {
         let parts = table.partitions
         if guest == .windows {
             guard let last = parts.last, last.type == windowsData else { throw Failure("Windows' own part isn't the last one on its disk, so its storage can't be raised.") }
+            return last
+        }
+        if guest == .ubuntu {
+            // Canonical puts Ubuntu's own part last on the disk, so that it can take room added behind it.
+            guard let last = parts.last, [linuxData, linuxRootArm64].contains(last.type) else { throw Failure("Ubuntu's own part isn't the last one on its disk, so its storage can't be raised.") }
             return last
         }
         let own = parts.last?.type == recovery ? parts.dropLast().last : parts.last

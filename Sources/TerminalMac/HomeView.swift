@@ -24,7 +24,7 @@ final class HomeModel: ObservableObject {
         let failed: String?
         /// Started or made while two were running: it goes as soon as a place is free.
         var waiting = false
-        /// Its system ("macOS" or "Windows"), for the logo an Off card shows.
+        /// Its system ("macOS", "Windows", "iOS", "Android" or "Ubuntu"), for the logo an Off card shows.
         var system = "macOS"
         var isRunning: Bool { state.isOn }
         var isOff: Bool { state == .stopped }
@@ -82,7 +82,7 @@ final class HomeModel: ObservableObject {
                         size: HomeSummary.gb(used[name] ?? 0), thumbnail: thumbnail, thumbnailStamp: stamp,
                         progress: failed == nil ? job?.progress.percent.map { $0 / 100 } : nil,
                         progressNote: failed == nil ? job.map { [$0.progress.status, $0.progress.amount].compactMap { $0 }.joined(separator: " · ") } : nil,
-                        failed: failed, waiting: library.isWaiting(name), system: machine.isWindows ? "Windows" : machine.isIOS ? "iOS" : machine.isAndroid ? "Android" : "macOS")
+                        failed: failed, waiting: library.isWaiting(name), system: machine.isWindows ? "Windows" : machine.isIOS ? "iOS" : machine.isAndroid ? "Android" : machine.isUbuntu ? "Ubuntu" : "macOS")
         }
         let running = cards.filter { $0.state.isOn || ($0.state == .installing && $0.failed == nil) }.count
         summary = HomeSummary.line(count: library.machines.count, usedBytes: used.values.reduce(0, +), freeBytes: library.freeSpace,
@@ -726,6 +726,8 @@ struct OffFace: View {
             VStack(spacing: size * 0.12) {
                 if system == "Android" {
                     AndroidRobot().frame(width: size * 1.1, height: size * 0.72)   // a wide head: this looks as big as the apple
+                } else if system == "Ubuntu" {
+                    Image(systemName: LinuxMark.symbol).font(.system(size: size * 0.8))   // a wide window: this looks as big as the apple
                 } else {
                     Image(systemName: "apple.logo").font(.system(size: size * 0.9))
                 }
@@ -745,6 +747,12 @@ struct WindowsLogo: Shape {
         }
         return path
     }
+}
+
+/// Ubuntu's mark here: a terminal window, the plain sign for a Linux desktop. It is not Ubuntu's own logo, which is
+/// Canonical's and needs their permission; the word "Ubuntu" beside it names the system.
+enum LinuxMark {
+    static let symbol = "terminal.fill"
 }
 
 /// The Android robot's head, in one color. Modified from work created and shared by Google and used under the Creative
@@ -776,8 +784,8 @@ struct AndroidRobot: Shape {
 }
 
 /// The one mark for a machine's system wherever a machine appears, so it reads the same as its card: Apple's logo for
-/// macOS and iOS where the system's name is beside it, Windows' four panes, the Android robot, and an iPhone where there is
-/// no room for a name (the Settings list, the Window menu).
+/// macOS and iOS where the system's name is beside it, Windows' four panes, the Android robot, a terminal window for
+/// Ubuntu, and an iPhone where there is no room for a name (the Settings list, the Window menu).
 struct SystemMark: View {
     let system: GuestOS
     var size: CGFloat = 16
@@ -789,6 +797,7 @@ struct SystemMark: View {
             switch system {
             case .windows: WindowsLogo().frame(width: size * 0.78, height: size * 0.78)   // squares look bigger than the apple
             case .android: AndroidRobot()
+            case .ubuntu: Image(systemName: LinuxMark.symbol).font(.system(size: size * 0.78))   // a wide window, like the robot's head
             case .ios where compact: Image(systemName: "iphone").font(.system(size: size * 0.9))
             default: Image(systemName: "apple.logo").font(.system(size: size * 0.9))
             }
@@ -815,6 +824,8 @@ struct SystemMark: View {
             }
             image.isTemplate = true
             return image
+        case .ubuntu:
+            return NSImage(systemSymbolName: LinuxMark.symbol, accessibilityDescription: nil)
         case .windows:
             let image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
                 NSColor.black.setFill()

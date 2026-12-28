@@ -52,7 +52,7 @@ opts=(--package-path "$HERE" --scratch-path "$WORK/build" --disable-sandbox
       -c release)
 swift build "${opts[@]}"
 BIN="$(swift build "${opts[@]}" --show-bin-path)/terminal-mac"
-SOURCE_HASH=$(find Package.swift Sources resources skills windows-companion -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-12)
+SOURCE_HASH=$(find Package.swift Sources resources skills windows-companion linux-companion -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-12)
 
 # 3. The app: our host program as `sparehost`, the release's guest helper, terminal-mac's own skill, and an icon file
 #    (so Finder, Launchpad and the DMG show the icon too, not only the Dock while it runs), drawn on this Mac.
@@ -65,6 +65,13 @@ strip_paths() {
   if LC_ALL=C grep -aqF "$HOME" "$1"; then echo "${1##*/} still holds this Mac's home folder path: stopping." >&2; exit 1; fi
 }
 cp "$BIN" "$NEW/Contents/MacOS/sparehost"
+# The macOS 26 look (Liquid Glass). SwiftPM links with -reproducible, and the linker then writes "made with the macOS
+# 14 kit" into the program: the same number as the oldest macOS it runs on, whatever kit built it. macOS reads that
+# number and draws the app in the old look. So write the macOS the app is tested on, 26; it still runs on macOS 14.
+vtool -set-build-version macos 14.0 26.0 -replace -output "$NEW/Contents/MacOS/sparehost.v" "$NEW/Contents/MacOS/sparehost"
+mv "$NEW/Contents/MacOS/sparehost.v" "$NEW/Contents/MacOS/sparehost"
+vtool -show-build "$NEW/Contents/MacOS/sparehost" | grep -q "sdk 26.0$" || { echo "Sparehost isn't marked for the macOS 26 look; stopping." >&2; exit 1; }
+vtool -show-build "$NEW/Contents/MacOS/sparehost" | grep -q "minos 14.0$" || { echo "Sparehost no longer runs on macOS 14; stopping." >&2; exit 1; }
 strip_paths "$NEW/Contents/MacOS/sparehost"
 ditto "$GUEST" "$NEW/Contents/Resources/guest-tools/TerminalMacGuest.app"
 # Sparehost Companion: the VM's half of Sync clipboard and Make Sparehost passwordless, our own small app beside the
@@ -93,6 +100,9 @@ strip_paths "$CLIP/Contents/MacOS/sparehost-companion"
   "$CLIP/Contents/Info.plist" >/dev/null
 codesign --force --sign - --timestamp=none --options runtime --identifier io.github.badsoorat.sparehost.companion "$CLIP"
 cp -R skills/sparehost "$NEW/Contents/Resources/skills/"
+# 1.5.0: Sparehost's helpers for an Ubuntu machine (Python, run inside it from a folder shared read-only).
+mkdir -p "$NEW/Contents/Resources/linux-companion"
+cp linux-companion/*.py "$NEW/Contents/Resources/linux-companion/"
 # The licences of what ships inside the app: Sparehost and terminal-mac's (this repo's LICENSE), and Sparkle's.
 mkdir -p "$NEW/Contents/Resources/Licenses"
 cp LICENSE "$NEW/Contents/Resources/Licenses/Sparehost and terminal-mac.txt"
@@ -126,9 +136,9 @@ P="$NEW/Contents/Info.plist"
   -c "Add :SUScheduledCheckInterval integer 86400" "$P" >/dev/null
 # 1.1.4: what macOS shows when it asks whether Sparehost may use the microphone (without it macOS refuses outright).
 # Curly apostrophes: PlistBuddy takes a straight one as a quote and drops it.
-/usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string Sparehost passes this Mac’s microphone to your virtual Macs, so apps inside them can hear you, for meetings and dictation. Each virtual Mac’s settings can turn it off." "$P" >/dev/null
+/usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string Sparehost passes this Mac’s microphone to your virtual machines and Android phones, so apps inside them can hear you, for meetings and dictation. Each one’s settings can turn it off." "$P" >/dev/null
 # 1.1.5: Share camera sends this Mac’s camera to a virtual Mac (its Camera setting, and the toolbar's camera button).
-/usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string Sparehost passes this Mac’s camera to a virtual Mac while you share it from that virtual Mac’s toolbar, so apps inside it can see you in meetings." "$P" >/dev/null
+/usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string Sparehost passes this Mac’s camera to a virtual Mac while you share it from its toolbar, or to an Android phone whose Camera setting is on, so apps inside can see you." "$P" >/dev/null
 
 # 4. Sparkle inside the app, without its XPC services (only sandboxed apps need them).
 mkdir -p "$NEW/Contents/Frameworks"

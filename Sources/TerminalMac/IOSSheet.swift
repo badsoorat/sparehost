@@ -142,6 +142,8 @@ struct IOSSheetPart: View {
                         .gaugeStyle(.linearCapacity)
                         .tint(model.needBytes < free ? Color.accentColor : .red)
                         .accessibilityLabel("Space it takes of what's free")
+                    // The red bar alone doesn't say why Create is off.
+                    if model.needBytes >= free { AttentionLabel.space(need: model.needBytes, free: free) }
                     if model.selected?.installed == true {
                         Label("iOS \(model.version ?? "") is already on this Mac: nothing downloads.", systemImage: "checkmark.circle")
                             .font(.callout).foregroundStyle(.secondary)
@@ -157,7 +159,7 @@ struct IOSSheetPart: View {
                     step(3, done: false, "Your Mac's password",
                          "Finishes Xcode's setup. macOS asks for it in its own box; Sparehost never sees it.")
                     if let problem = model.problem {
-                        Label(problem, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
+                        AttentionLabel(text: problem)
                     }
                 } header: {
                     Text("iPhones and iPads come from Apple's Xcode")

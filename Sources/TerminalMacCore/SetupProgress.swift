@@ -69,6 +69,20 @@ public struct SetupProgress: Equatable {
         else if line.hasPrefix("Installing Android") { status = "Step 2 of 2: installing \(macOS)…"; percent = nil; amount = nil }
         else if line.hasPrefix("Android is ready") { status = "Step 2 of 2: starting it…"; percent = 100; amount = nil }
         else if line.hasPrefix("iOS is ready") { status = "Step 2 of 2: starting it…"; percent = 100; amount = nil }
+        // Ubuntu (1.5.0): Canonical's ready-made disk, then its first start adds the desktop by itself.
+        else if line.hasPrefix("Downloading Ubuntu:"), let p = Self.percent(in: line) {
+            percent = p
+            status = "Step 1 of 2: downloading \(macOS) from Canonical"
+            if let (done, total) = Self.sizes(in: line) { amount = "\(done) GB of \(total) GB · \(Int(p))%" }
+            else { amount = "\(Int(p))%" }
+        }
+        else if line.hasPrefix("Finding Ubuntu") { status = "Asking Canonical for \(macOS)…"; percent = nil; amount = nil }
+        else if line.hasPrefix("Checking the Ubuntu disk") { status = "Checking the download…"; percent = nil; amount = nil }
+        else if line.hasPrefix("Installing Ubuntu:"), let p = Self.percent(in: line) {
+            status = "Step 2 of 2: adding Ubuntu's desktop"; percent = p; amount = "\(Int(p))% done"
+        }
+        else if line.hasPrefix("Installing Ubuntu") { status = "Step 2 of 2: adding Ubuntu's desktop"; percent = 0; amount = nil }
+        else if line.hasPrefix("Ubuntu is installed") { status = "\(macOS) is installed. Starting it…"; percent = 100; amount = nil }
         else if line.hasPrefix("Installation:"), let p = Self.percent(in: line) {
             status = "Step 2 of 2: installing \(macOS)"; percent = p; amount = "\(Int(p))% installed"
         }

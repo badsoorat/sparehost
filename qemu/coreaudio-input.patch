@@ -1,0 +1,434 @@
+Sparehost, 2026-12-29: QEMU's CoreAudio backend could only play. This adds the other direction, so a guest can hear the Mac's
+default microphone. The microphone is opened when the guest starts to record and closed when it stops. Playback changes in one
+way: it no longer takes "the device is running" as "we are playing", because a headset's microphone now makes that true too.
+--- a/audio/coreaudio.m
++++ b/audio/coreaudio.m
+@@ -49,6 +49,7 @@
+     UInt32 device_frame_size;
+     AudioDeviceIOProcID ioprocid;
+     bool enabled;
++    bool playing;   /* Sparehost: our IOProc was started on device_id */
+ } CoreaudioVoiceOut;
+ 
+ static const AudioObjectPropertyAddress voice_out_addr = {
+@@ -490,7 +491,7 @@
+                              "Could not determine whether device is playing");
+         }
+ 
+-        if (isrunning) {
++        if (isrunning && core->playing) {
+             status = AudioDeviceStop(core->device_id, core->ioprocid);
+             if (status != kAudioHardwareBadDeviceError && status != kAudioHardwareNoError) {
+                 coreaudio_logerr(status, "Could not stop playback");
+@@ -504,6 +505,7 @@
+     if (status != kAudioHardwareBadDeviceError && status != kAudioHardwareNoError) {
+         coreaudio_logerr(status, "Could not remove IOProc");
+     }
++    core->playing = false;
+     core->device_id = kAudioDeviceUnknown;
+ }
+ 
+@@ -523,16 +525,21 @@
+     }
+ 
+     if (core->enabled) {
+-        /* start playback */
+-        if (!isrunning) {
++        /*
++         * start playback. Sparehost: a headset's microphone, captured below,
++         * makes the same device "running" without this voice playing on it.
++         */
++        if (!isrunning || !core->playing) {
+             status = AudioDeviceStart(core->device_id, core->ioprocid);
++            core->playing = status == kAudioHardwareNoError;
+             if (status != kAudioHardwareBadDeviceError && status != kAudioHardwareNoError) {
+                 coreaudio_logerr(status, "Could not resume playback");
+             }
+         }
+     } else {
+         /* stop playback */
+-        if (isrunning) {
++        if (isrunning && core->playing) {
++            core->playing = false;
+             status = AudioDeviceStop(core->device_id,
+                                      core->ioprocid);
+             if (status != kAudioHardwareBadDeviceError && status != kAudioHardwareNoError) {
+@@ -648,16 +655,363 @@
+ 
+     core->enabled = enable;
+     update_out_device_playback_state(core);
++}
++
++/*
++ * Capture, added by Sparehost, 2026-12-29: the Mac's default input device.
++ *
++ * The device is opened when the guest starts to record and closed when it
++ * stops, never before: from AudioDeviceStart() on, macOS shows its microphone
++ * dot, and asks for permission if the app has none yet.
++ *
++ * The voice is always two channels of 32-bit float at the device's own sample
++ * rate, and QEMU's mixer converts that to what the guest asked for. (A mono
++ * microphone goes to both channels, so changing microphones never changes the
++ * voice's channel count, which QEMU can't do on an open voice.)
++ */
++
++/* The sound on its way from the device's thread to QEMU's. */
++typedef struct CoreaudioRing {
++    float (*frames)[2];
++    size_t size, wpos, pending;     /* in frames */
++} CoreaudioRing;
++
++/*
++ * Adds what the device recorded: its first two channels, or its only one
++ * twice. Channels can come interleaved in one buffer, or in a buffer each.
++ * When the ring is full, the oldest sound makes room for the newest.
++ */
++static void coreaudio_ring_put(CoreaudioRing *ring, const AudioBufferList *in)
++{
++    const float *src[2];
++    size_t step[2], frames = SIZE_MAX;
++    int found = 0;
++
++    for (UInt32 b = 0; b < in->mNumberBuffers && found < 2; b++) {
++        const AudioBuffer *buf = &in->mBuffers[b];
++        UInt32 channels = buf->mNumberChannels;
++
++        if (!buf->mData || !channels) {
++            continue;
++        }
++        for (UInt32 c = 0; c < channels && found < 2; c++) {
++            src[found] = (const float *)buf->mData + c;
++            step[found++] = channels;
++        }
++        frames = MIN(frames, buf->mDataByteSize / (channels * sizeof(float)));
++    }
++    if (!found) {
++        return;
++    }
++    if (found == 1) {
++        src[1] = src[0];
++        step[1] = step[0];
++    }
++
++    for (size_t i = 0; i < frames; i++) {
++        ring->frames[ring->wpos][0] = src[0][i * step[0]];
++        ring->frames[ring->wpos][1] = src[1][i * step[1]];
++        ring->wpos = (ring->wpos + 1) % ring->size;
++    }
++    ring->pending = MIN(ring->pending + frames, ring->size);
++}
++
++/* Takes up to max frames out, oldest first. Returns how many. */
++static size_t coreaudio_ring_get(CoreaudioRing *ring, float *out, size_t max)
++{
++    size_t frames = MIN(max, ring->pending);
++    size_t rpos = (ring->wpos + ring->size - ring->pending) % ring->size;
++    size_t first = MIN(frames, ring->size - rpos);
++
++    memcpy(out, ring->frames + rpos, first * sizeof(*ring->frames));
++    memcpy(out + first * 2, ring->frames,
++           (frames - first) * sizeof(*ring->frames));
++    ring->pending -= frames;
++    return frames;
++}
++/* (end of the ring) */
++
++typedef struct coreaudioVoiceIn {
++    HWVoiceIn hw;
++    pthread_mutex_t mutex;          /* for ring and device_id */
++    CoreaudioRing ring;
++    AudioDeviceID device_id;        /* unknown: not recording */
++    AudioDeviceIOProcID ioprocid;
++    unsigned changes;               /* the voice_in_changes it has acted on */
++    RateCtl silence;
++} CoreaudioVoiceIn;
++
++/*
++ * Counts changes of the default input device and of its sample rate. CoreAudio
++ * says so on a thread of its own; the voice looks at the count when it reads,
++ * so that thread needs neither the voice nor QEMU's lock.
++ */
++static unsigned voice_in_changes;
++
++static OSStatus handle_voice_in_change(
++    AudioObjectID in_object_id,
++    UInt32 in_number_addresses,
++    const AudioObjectPropertyAddress *in_addresses,
++    void *in_client_data)
++{
++    qatomic_inc(&voice_in_changes);
++    return 0;
++}
++
++static const AudioObjectPropertyAddress voice_in_addr = {
++    kAudioHardwarePropertyDefaultInputDevice,
++    kAudioObjectPropertyScopeGlobal,
++    kAudioObjectPropertyElementMain
++};
++
++static const AudioObjectPropertyAddress in_rate_addr = {
++    kAudioDevicePropertyNominalSampleRate,
++    kAudioObjectPropertyScopeGlobal,
++    kAudioObjectPropertyElementMain
++};
++
++/* The default input device and its sample rate; false when there is none. */
++static bool coreaudio_get_voice_in(AudioDeviceID *id, int *freq)
++{
++    UInt32 size = sizeof(*id);
++    Float64 rate = 0;
++
++    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &voice_in_addr,
++                                   0, NULL, &size, id) ||
++        *id == kAudioDeviceUnknown) {
++        return false;
++    }
++    size = sizeof(rate);
++    if (AudioObjectGetPropertyData(*id, &in_rate_addr,
++                                   0, NULL, &size, &rate) ||
++        rate < 1 || rate > INT_MAX) {
++        return false;
++    }
++    *freq = rate;
++    return true;
++}
++
++/* CoreAudio gives an IOProc 32-bit float, unless a program changed that. */
++static bool coreaudio_in_is_float(AudioDeviceID id)
++{
++    AudioStreamBasicDescription d = { 0 };
++    UInt32 size = sizeof(d);
++    AudioObjectPropertyAddress addr = {
++        kAudioDevicePropertyStreamFormat,
++        kAudioDevicePropertyScopeInput,
++        kAudioObjectPropertyElementMain
++    };
++
++    return !AudioObjectGetPropertyData(id, &addr, 0, NULL, &size, &d) &&
++           d.mFormatID == kAudioFormatLinearPCM &&
++           (d.mFormatFlags & kAudioFormatFlagIsFloat) &&
++           d.mBitsPerChannel == 32;
++}
++
++/* called without BQL, like out_device_ioproc: only "mutex" may be locked. */
++static OSStatus in_device_ioproc(
++    AudioDeviceID inDevice,
++    const AudioTimeStamp *inNow,
++    const AudioBufferList *inInputData,
++    const AudioTimeStamp *inInputTime,
++    AudioBufferList *outOutputData,
++    const AudioTimeStamp *inOutputTime,
++    void *opaque)
++{
++    CoreaudioVoiceIn *core = opaque;
++
++    pthread_mutex_lock(&core->mutex);
++    if (inDevice == core->device_id && inInputData) {
++        coreaudio_ring_put(&core->ring, inInputData);
++    }
++    pthread_mutex_unlock(&core->mutex);
++    return 0;
++}
++
++/*
++ * The device calls below are made without holding "mutex": CoreAudio holds a
++ * lock of its own around in_device_ioproc and in these calls (see
++ * init_out_device).
++ */
++static void stop_in_device(CoreaudioVoiceIn *core)
++{
++    AudioDeviceID id = core->device_id;
++
++    if (id == kAudioDeviceUnknown) {
++        return;
++    }
++    pthread_mutex_lock(&core->mutex);
++    core->device_id = kAudioDeviceUnknown;
++    pthread_mutex_unlock(&core->mutex);
++
++    /* These fail when the device is gone already, which is fine. */
++    AudioObjectRemovePropertyListener(id, &in_rate_addr,
++                                      handle_voice_in_change, core);
++    AudioDeviceStop(id, core->ioprocid);
++    AudioDeviceDestroyIOProcID(id, core->ioprocid);
++    core->ioprocid = NULL;
+ }
+ 
++/* Starts recording. When that isn't possible, the guest hears silence. */
++static void start_in_device(CoreaudioVoiceIn *core)
++{
++    HWVoiceIn *hw = &core->hw;
++    SWVoiceIn *sw;
++    AudioDeviceID id;
++    OSStatus status;
++    int freq;
++
++    audio_rate_start(&core->silence);
++    core->changes = qatomic_read(&voice_in_changes);
++
++    if (!coreaudio_get_voice_in(&id, &freq)) {
++        warn_report("coreaudio: No input device, capturing silence");
++        return;
++    }
++    if (!coreaudio_in_is_float(id)) {
++        warn_report("coreaudio: Input device isn't 32-bit float, "
++                    "capturing silence");
++        return;
++    }
++
++    /* Another rate than the last device's: tell QEMU's mixer. */
++    if (freq != hw->info.freq) {
++        hw->info.freq = freq;
++        hw->info.bytes_per_second = freq * hw->info.bytes_per_frame;
++        QLIST_FOREACH(sw, &hw->sw_head, entries) {
++            if (sw->rate) {
++                st_rate_stop(sw->rate);
++                sw->rate = st_rate_start(freq, sw->info.freq);
++            }
++        }
++    }
++
++    status = AudioDeviceCreateIOProcID(id, in_device_ioproc, core,
++                                       &core->ioprocid);
++    if (status != kAudioHardwareNoError) {
++        coreaudio_logerr(status, "Could not set capture IOProc");
++        return;
++    }
++
++    pthread_mutex_lock(&core->mutex);
++    core->ring.wpos = core->ring.pending = 0;
++    core->device_id = id;
++    pthread_mutex_unlock(&core->mutex);
++
++    AudioObjectAddPropertyListener(id, &in_rate_addr,
++                                   handle_voice_in_change, core);
++    status = AudioDeviceStart(id, core->ioprocid);
++    if (status != kAudioHardwareNoError) {
++        coreaudio_logerr(status, "Could not start capture");
++        stop_in_device(core);
++    }
++}
++
++static int coreaudio_init_in(HWVoiceIn *hw, struct audsettings *as)
++{
++    CoreaudioVoiceIn *core = (CoreaudioVoiceIn *)hw;
++    AudiodevCoreaudioPerDirectionOptions *cpdo = hw->s->dev->u.coreaudio.in;
++    struct audsettings obt_as = *as;
++    AudioDeviceID id;
++    OSStatus status;
++    int err;
++
++    /* Only asks what the device is like; it stays closed. */
++    if (!coreaudio_get_voice_in(&id, &obt_as.freq)) {
++        obt_as.freq = 48000;
++    }
++    obt_as.fmt = AUDIO_FORMAT_F32;
++    obt_as.nchannels = 2;
++    obt_as.big_endian = HOST_BIG_ENDIAN;
++    audio_pcm_init_info(&hw->info, &obt_as);
++
++    hw->samples = (cpdo->has_buffer_count ? cpdo->buffer_count : 4) *
++        audio_buffer_frames(
++            qapi_AudiodevCoreaudioPerDirectionOptions_base(cpdo),
++            &obt_as, 11610);
++
++    err = pthread_mutex_init(&core->mutex, NULL);
++    if (err) {
++        error_report("coreaudio: Could not create mutex: %s", strerror(err));
++        return -1;
++    }
++
++    status = AudioObjectAddPropertyListener(kAudioObjectSystemObject,
++                                            &voice_in_addr,
++                                            handle_voice_in_change, core);
++    if (status != kAudioHardwareNoError) {
++        /* Not worth failing for: it then stays with the same device. */
++        coreaudio_logerr(status, "Could not listen to input device change");
++    }
++
++    /* Room for devices that hand over a lot at once, such as Bluetooth ones. */
++    core->ring.size = hw->samples * 4;
++    core->ring.frames = g_malloc0_n(core->ring.size,
++                                    sizeof(*core->ring.frames));
++    core->device_id = kAudioDeviceUnknown;
++    return 0;
++}
++
++static void coreaudio_fini_in(HWVoiceIn *hw)
++{
++    CoreaudioVoiceIn *core = (CoreaudioVoiceIn *)hw;
++
++    AudioObjectRemovePropertyListener(kAudioObjectSystemObject, &voice_in_addr,
++                                      handle_voice_in_change, core);
++    stop_in_device(core);
++    pthread_mutex_destroy(&core->mutex);
++    g_free(core->ring.frames);
++}
++
++static size_t coreaudio_read(HWVoiceIn *hw, void *buf, size_t size)
++{
++    CoreaudioVoiceIn *core = (CoreaudioVoiceIn *)hw;
++    size_t frames;
++
++    /* Another microphone, or the same one at another rate: start again. */
++    if (core->changes != qatomic_read(&voice_in_changes)) {
++        AudioDeviceID id;
++        int freq;
++
++        core->changes = qatomic_read(&voice_in_changes);
++        if (!coreaudio_get_voice_in(&id, &freq) ||
++            id != core->device_id || freq != hw->info.freq) {
++            stop_in_device(core);
++            start_in_device(core);
++        }
++    }
++
++    if (core->device_id == kAudioDeviceUnknown) {
++        size = audio_rate_get_bytes(&core->silence, &hw->info, size);
++        memset(buf, 0, size);
++        return size;
++    }
++
++    pthread_mutex_lock(&core->mutex);
++    frames = coreaudio_ring_get(&core->ring, buf,
++                                size / hw->info.bytes_per_frame);
++    pthread_mutex_unlock(&core->mutex);
++    return frames * hw->info.bytes_per_frame;
++}
++
++static void coreaudio_enable_in(HWVoiceIn *hw, bool enable)
++{
++    CoreaudioVoiceIn *core = (CoreaudioVoiceIn *)hw;
++
++    stop_in_device(core);
++    if (enable) {
++        start_in_device(core);
++    }
++}
++
+ static void audio_coreaudio_class_init(ObjectClass *klass, const void *data)
+ {
+     AudioMixengBackendClass *k = AUDIO_MIXENG_BACKEND_CLASS(klass);
+ 
+     k->max_voices_out = 1;
+-    k->max_voices_in = 0;
++    k->max_voices_in = 1;
+     k->voice_size_out = sizeof(CoreaudioVoiceOut);
+-    k->voice_size_in = 0;
++    k->voice_size_in = sizeof(CoreaudioVoiceIn);
+ 
+     k->init_out = coreaudio_init_out;
+     k->fini_out = coreaudio_fini_out;
+@@ -670,6 +1024,12 @@
+     /* wrapper for audio_generic_put_buffer_out */
+     k->put_buffer_out = coreaudio_put_buffer_out;
+     k->enable_out = coreaudio_enable_out;
++
++    k->init_in = coreaudio_init_in;
++    k->fini_in = coreaudio_fini_in;
++    k->read = coreaudio_read;
++    k->run_buffer_in = audio_generic_run_buffer_in;
++    k->enable_in = coreaudio_enable_in;
+ }
+ 
+ static const TypeInfo audio_types[] = {

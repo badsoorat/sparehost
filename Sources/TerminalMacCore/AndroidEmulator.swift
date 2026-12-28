@@ -253,6 +253,28 @@ public enum AndroidEmulator {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    // MARK: Sound, microphone, camera
+
+    /// What a start passes for its sound, microphone and camera: the emulator's arguments, and the lines of `config.ini`.
+    public struct Media: Equatable, Sendable {
+        public var arguments: [String]
+        public var config: [String: String]
+    }
+    /// The microphone needs the sound on: `-no-audio` takes the emulator's whole audio away. Without `-allow-host-audio` the phone
+    /// hears silence.
+    /// The camera's lines in the file always stay the made-up scene: only the arguments of this one start name the Mac's camera, so
+    /// a phone started with Camera off can't have it left over from an earlier start.
+    /// Still owed: a live proof that the Mac's camera reaches the phone. Google's emulator (37.3.10) has no camera entitlement in its
+    /// signature, so macOS may keep the camera from it. "webcam0" is the first camera the emulator finds, which can be an iPhone's.
+    public static func media(sound: Bool, microphone: Bool, camera: Bool) -> Media {
+        let hears = sound && microphone
+        var arguments: [String] = []
+        if !sound { arguments.append("-no-audio") }
+        if hears { arguments.append("-allow-host-audio") }
+        if camera { arguments += ["-camera-back", "webcam0", "-camera-front", "webcam0"] }
+        return Media(arguments: arguments, config: ["hw.audioInput": hears ? "yes" : "no", "hw.camera.back": "emulated", "hw.camera.front": "emulated"])
+    }
+
     // MARK: Ports
 
     /// The emulator's console ports adb looks at by itself: even, 5554 to 5584; adb's own is the next one up. The phone's
